@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/didww/mattermost-plugin-didww/server/didww"
+	"github.com/didww/mattermost-plugin-didww/server/store/kvstore"
 	"github.com/didww/mattermost-plugin-didww/server/store/kvstore/kvstoretest"
 	"github.com/didww/mattermost-plugin-didww/server/testutil"
 )
@@ -267,5 +270,69 @@ func TestStart(t *testing.T) {
 		}
 		_, err := e.svc.Start(model.NewId(), e.channelID, did, remote, string(long))
 		assert.ErrorIs(t, err, ErrInvalid)
+	})
+}
+
+// countingStore counts conversation lookups by thread root.
+type countingStore struct {
+	*kvstoretest.Mem
+	byRoot atomic.Int32
+}
+
+func (c *countingStore) GetConversationByRoot(rootID string) (*kvstore.Conversation, error) {
+	c.byRoot.Add(1)
+	return c.Mem.GetConversationByRoot(rootID)
+}
+
+func TestThreadLookupCache(t *testing.T) {
+	newCounting := func(t *testing.T) (*env, *countingStore) {
+		e := newEnv(t)
+		store := &countingStore{Mem: e.store}
+		e.svc = NewService(e.posts, e.users, store, testutil.Logger{},
+			func() (didww.SMSSender, error) { return e.sender, nil },
+			func() string { return e.botID })
+		return e, store
+	}
+
+	t.Run("replies in SMS threads don't read the store", func(t *testing.T) {
+		e, store := newCounting(t)
+		rootID := startThread(t, e)
+		userID := e.users.Add("alice", false, false)
+		for range 3 {
+			e.svc.HandlePosted(&model.Post{UserId: userID, ChannelId: e.channelID, RootId: rootID, Message: "x"})
+		}
+		assert.Len(t, e.sender.sent, 3)
+		assert.Zero(t, store.byRoot.Load(), "the thread was cached when it was created")
+	})
+
+	t.Run("other threads are looked up once, then again after the TTL", func(t *testing.T) {
+		e, store := newCounting(t)
+		now := time.Now()
+		e.svc.now = func() time.Time { return now }
+		userID := e.users.Add("alice", false, false)
+		other := &model.Post{UserId: userID, ChannelId: model.NewId(), RootId: model.NewId(), Message: "x"}
+
+		e.svc.HandlePosted(other)
+		e.svc.HandlePosted(other)
+		assert.EqualValues(t, 1, store.byRoot.Load())
+
+		now = now.Add(notThreadTTL + time.Second)
+		e.svc.HandlePosted(other)
+		assert.EqualValues(t, 2, store.byRoot.Load())
+	})
+
+	t.Run("a thread saved by another node is found once the miss expires", func(t *testing.T) {
+		e, _ := newCounting(t)
+		now := time.Now()
+		e.svc.now = func() time.Time { return now }
+		userID := e.users.Add("alice", false, false)
+		rootID := model.NewId()
+		reply := &model.Post{UserId: userID, ChannelId: e.channelID, RootId: rootID, Message: "x"}
+
+		e.svc.HandlePosted(reply)
+		require.NoError(t, e.store.SaveConversation(&kvstore.Conversation{DID: did, Remote: remote, ChannelID: e.channelID, RootID: rootID}))
+		now = now.Add(notThreadTTL + time.Second)
+		e.svc.HandlePosted(reply)
+		assert.Len(t, e.sender.sent, 1)
 	})
 }

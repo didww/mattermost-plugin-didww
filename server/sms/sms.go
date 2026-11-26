@@ -70,13 +70,32 @@ type Service struct {
 	mappingsLock      sync.Mutex
 	mappingsByChannel map[string][]string
 	mappingsExpire    time.Time
+
+	// roots caches thread root ID -> conversation, so replies in other threads don't each
+	// cost a KV read. A root's conversation never changes (remapping starts a new thread),
+	// so found entries don't expire; roots that aren't SMS threads expire after
+	// notThreadTTL, in case the lookup raced the save of a thread being created.
+	rootsLock sync.Mutex
+	roots     map[string]rootEntry
+	now       func() time.Time
 }
+
+type rootEntry struct {
+	conv    *kvstore.Conversation // nil: not an SMS thread
+	expires time.Time             // zero for found conversations
+}
+
+const (
+	notThreadTTL = 5 * time.Minute
+	// maxCachedRoots bounds the cache; when it's full the cache starts over.
+	maxCachedRoots = 10000
+)
 
 // mappingCacheTTL bounds how long the not-sent hint can lag behind a map or unmap.
 const mappingCacheTTL = 30 * time.Second
 
 func NewService(posts Posts, users Users, store kvstore.KVStore, log Logger, sender func() (didww.SMSSender, error), botID func() string) *Service {
-	return &Service{posts: posts, users: users, store: store, log: log, sender: sender, botID: botID}
+	return &Service{posts: posts, users: users, store: store, log: log, sender: sender, botID: botID, now: time.Now}
 }
 
 // HandleInbound posts an inbound SMS into its conversation thread. It returns nil for
@@ -165,7 +184,39 @@ func (s *Service) ensureConversation(did, remote, channelID string) (*kvstore.Co
 	if err := s.store.SaveConversation(conv); err != nil {
 		return nil, err
 	}
+	s.cacheRoot(root.Id, conv)
 	return conv, nil
+}
+
+// conversationByRoot returns the conversation whose thread starts at rootID, or nil if
+// rootID isn't an SMS thread.
+func (s *Service) conversationByRoot(rootID string) (*kvstore.Conversation, error) {
+	s.rootsLock.Lock()
+	entry, ok := s.roots[rootID]
+	s.rootsLock.Unlock()
+	if ok && (entry.expires.IsZero() || s.now().Before(entry.expires)) {
+		return entry.conv, nil
+	}
+
+	conv, err := s.store.GetConversationByRoot(rootID)
+	if err != nil {
+		return nil, err
+	}
+	s.cacheRoot(rootID, conv)
+	return conv, nil
+}
+
+func (s *Service) cacheRoot(rootID string, conv *kvstore.Conversation) {
+	entry := rootEntry{conv: conv}
+	if conv == nil {
+		entry.expires = s.now().Add(notThreadTTL)
+	}
+	s.rootsLock.Lock()
+	defer s.rootsLock.Unlock()
+	if s.roots == nil || len(s.roots) >= maxCachedRoots {
+		s.roots = make(map[string]rootEntry)
+	}
+	s.roots[rootID] = entry
 }
 
 // HandlePosted sends a user's reply in a conversation thread to the remote number. It is
@@ -179,7 +230,7 @@ func (s *Service) HandlePosted(post *model.Post) {
 	var conv *kvstore.Conversation
 	if post.RootId != "" {
 		var err error
-		if conv, err = s.store.GetConversationByRoot(post.RootId); err != nil {
+		if conv, err = s.conversationByRoot(post.RootId); err != nil {
 			s.log.Error("Failed to look up SMS conversation", "err", err.Error())
 			return
 		}
