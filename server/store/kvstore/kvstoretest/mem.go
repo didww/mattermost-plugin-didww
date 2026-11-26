@@ -1,0 +1,146 @@
+// Package kvstoretest provides an in-memory KVStore for unit tests.
+package kvstoretest
+
+import (
+	"errors"
+	"maps"
+	"sync"
+
+	"github.com/didww/mattermost-plugin-didww/server/store/kvstore"
+)
+
+// Mem is an in-memory kvstore.KVStore. Expiry isn't modelled.
+type Mem struct {
+	mu       sync.Mutex
+	Mappings map[string]string
+	Convs    map[string]*kvstore.Conversation
+	Roots    map[string]*kvstore.Conversation
+	SeenSMS  map[string]bool
+	Calls    map[string]*kvstore.Call
+	Buys     map[string]*kvstore.PendingBuy
+	// FailSaveCall makes SaveCall fail.
+	FailSaveCall bool
+}
+
+var _ kvstore.KVStore = (*Mem)(nil)
+
+func New() *Mem {
+	return &Mem{
+		Mappings: map[string]string{},
+		Convs:    map[string]*kvstore.Conversation{},
+		Roots:    map[string]*kvstore.Conversation{},
+		SeenSMS:  map[string]bool{},
+		Calls:    map[string]*kvstore.Call{},
+		Buys:     map[string]*kvstore.PendingBuy{},
+	}
+}
+
+func (m *Mem) GetChannelForNumber(number string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.Mappings[number], nil
+}
+
+func (m *Mem) SetChannelForNumber(number, channelID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Mappings[number] = channelID
+	return nil
+}
+
+func (m *Mem) DeleteChannelForNumber(number string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.Mappings, number)
+	return nil
+}
+
+func (m *Mem) ListMappings() (map[string]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]string{}
+	maps.Copy(out, m.Mappings)
+	return out, nil
+}
+
+func (m *Mem) GetConversation(did, remote string) (*kvstore.Conversation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return copyConv(m.Convs[did+"_"+remote]), nil
+}
+
+func (m *Mem) GetConversationByRoot(rootID string) (*kvstore.Conversation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return copyConv(m.Roots[rootID]), nil
+}
+
+func (m *Mem) SaveConversation(conv *kvstore.Conversation) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Convs[conv.DID+"_"+conv.Remote] = copyConv(conv)
+	m.Roots[conv.RootID] = copyConv(conv)
+	return nil
+}
+
+func copyConv(c *kvstore.Conversation) *kvstore.Conversation {
+	if c == nil {
+		return nil
+	}
+	cp := *c
+	return &cp
+}
+
+func (m *Mem) MarkSMSSeen(smsID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.SeenSMS[smsID] {
+		return false, nil
+	}
+	m.SeenSMS[smsID] = true
+	return true, nil
+}
+
+func (m *Mem) ForgetSMS(smsID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.SeenSMS, smsID)
+	return nil
+}
+
+func (m *Mem) GetCall(callID string) (*kvstore.Call, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c := m.Calls[callID]; c != nil {
+		cp := *c
+		return &cp, nil
+	}
+	return nil, nil
+}
+
+func (m *Mem) SaveCall(callID string, call *kvstore.Call) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.FailSaveCall {
+		return errors.New("save failed")
+	}
+	cp := *call
+	m.Calls[callID] = &cp
+	return nil
+}
+
+func (m *Mem) SavePendingBuy(token string, buy *kvstore.PendingBuy) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := *buy
+	m.Buys[token] = &cp
+	return nil
+}
+
+func (m *Mem) TakePendingBuy(token string) (*kvstore.PendingBuy, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	buy := m.Buys[token]
+	delete(m.Buys, token)
+	return buy, nil
+}

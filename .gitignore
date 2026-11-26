@@ -1,0 +1,16 @@
+bin/
+dist/
+webapp/src/manifest.ts
+server/manifest.go
+
+# Mac
+.DS_Store
+
+# Jetbrains
+.idea/
+
+# VS Code
+.vscode
+
+# Local deploy settings (build/deploy-remote.sh)
+.deploy.env

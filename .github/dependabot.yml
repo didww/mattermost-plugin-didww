@@ -1,0 +1,18 @@
+version: 2
+# Version updates are paused (open-pull-requests-limit: 0) while the repo is
+# private and GitHub Actions is off. Remove those lines to resume.
+updates:
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 0
+    groups:
+      go-minor-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 0

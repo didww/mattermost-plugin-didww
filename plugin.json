@@ -1,0 +1,76 @@
+{
+    "id": "com.didww.mattermost-plugin-didww",
+    "name": "DIDWW",
+    "description": "Two-way SMS, inbound call notifications and DIDWW account management in Mattermost.",
+    "homepage_url": "https://github.com/didww/mattermost-plugin-didww",
+    "support_url": "https://github.com/didww/mattermost-plugin-didww/issues",
+    "icon_path": "assets/icon.svg",
+    "version": "0.1.0",
+    "min_server_version": "11.7.0",
+    "server": {
+        "executables": {
+            "linux-amd64": "server/dist/plugin-linux-amd64",
+            "linux-arm64": "server/dist/plugin-linux-arm64",
+            "darwin-amd64": "server/dist/plugin-darwin-amd64",
+            "darwin-arm64": "server/dist/plugin-darwin-arm64",
+            "windows-amd64": "server/dist/plugin-windows-amd64.exe"
+        }
+    },
+    "settings_schema": {
+        "header": "Connect Mattermost to your DIDWW account. Map DIDWW numbers to channels with /didww map, and run /didww webhook-urls for the URLs to configure in DIDWW.",
+        "footer": "",
+        "settings": [
+            {
+                "key": "APIKey",
+                "display_name": "DIDWW API key:",
+                "type": "text",
+                "help_text": "API v3 key from the DIDWW customer portal (API → API keys). Used by the /didww account-management commands.",
+                "default": "",
+                "secret": true
+            },
+            {
+                "key": "Environment",
+                "display_name": "DIDWW environment:",
+                "type": "dropdown",
+                "help_text": "Which DIDWW API the key belongs to.",
+                "default": "production",
+                "options": [
+                    {"display_name": "Production (api.didww.com)", "value": "production"},
+                    {"display_name": "Sandbox (sandbox-api.didww.com)", "value": "sandbox"}
+                ]
+            },
+            {
+                "key": "SMSOutEndpoint",
+                "display_name": "SMS OUT endpoint:",
+                "type": "text",
+                "help_text": "Base URL of the DIDWW outbound SMS API, for example https://sms-out.didww.com or a regional endpoint such as https://eu.sms-out.didww.com.",
+                "default": "https://sms-out.didww.com"
+            },
+            {
+                "key": "SMSOutUsername",
+                "display_name": "SMS OUT username:",
+                "type": "text",
+                "help_text": "Username of your DIDWW SMS HTTP OUT trunk. The Mattermost server's public IP must be whitelisted on that trunk.",
+                "default": ""
+            },
+            {
+                "key": "SMSOutPassword",
+                "display_name": "SMS OUT password:",
+                "type": "text",
+                "help_text": "Password of your DIDWW SMS HTTP OUT trunk.",
+                "default": "",
+                "secret": true
+            },
+            {
+                "key": "WebhookSecret",
+                "display_name": "Webhook secret:",
+                "type": "generated",
+                "help_text": "DIDWW must send this value in the X-Webhook-Secret header (SMS HTTP IN trunk → Headers, Call Events → Headers). Webhooks are rejected while it is empty.",
+                "regenerate_help_text": "Regenerating the secret stops DIDWW deliveries until you update the header in DIDWW.",
+                "placeholder": "",
+                "default": null,
+                "secret": true
+            }
+        ]
+    }
+}
