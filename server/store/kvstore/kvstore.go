@@ -3,6 +3,7 @@
 package kvstore
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/pluginapi"
+	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
 	"github.com/pkg/errors"
 )
 
@@ -52,6 +54,9 @@ type KVStore interface {
 	GetConversation(did, remote string) (*Conversation, error)
 	GetConversationByRoot(rootID string) (*Conversation, error)
 	SaveConversation(conv *Conversation) error
+	// LockConversation holds a cluster-wide lock on the conversation between did and remote,
+	// so two nodes can't both start a thread for it. Call the returned func to release it.
+	LockConversation(ctx context.Context, did, remote string) (unlock func(), err error)
 
 	// MarkSMSSeen records an inbound SMS ID and reports whether it was new. DIDWW retries
 	// deliveries for an hour, so IDs are kept for two.
@@ -70,25 +75,35 @@ type KVStore interface {
 
 // Keys are capped at 150 bytes, so prefixes stay short and long IDs are hashed.
 const (
-	mappingPrefix = "map_"
-	convPrefix    = "conv_"
-	rootPrefix    = "root_"
-	smsPrefix     = "sms_"
-	callPrefix    = "call_"
-	buyPrefix     = "buy_"
+	// mappingsKey holds every DID -> channel mapping in one record, so listing them is one
+	// read however many other keys the plugin has.
+	mappingsKey = "mappings"
+	// mappingPrefix keyed one record per DID before mappingsKey; read only to migrate.
+	mappingPrefix   = "map_"
+	lockPrefix      = "lock_conv_"
+	mappingsLockKey = "lock_mappings"
+	lockTimeout     = 10 * time.Second
+	convPrefix      = "conv_"
+	rootPrefix      = "root_"
+	smsPrefix       = "sms_"
+	callPrefix      = "call_"
+	buyPrefix       = "buy_"
 
 	smsSeenTTL    = 2 * time.Hour
 	callTTL       = 24 * time.Hour
 	pendingBuyTTL = 15 * time.Minute
-	maxMappings   = 1000
+	// listPageSize is the page size when scanning all keys, which only the migration does.
+	listPageSize = 1000
 )
 
 type Client struct {
 	client *pluginapi.Client
+	api    cluster.MutexPluginAPI
 }
 
-func NewKVStore(client *pluginapi.Client) KVStore {
-	return Client{client: client}
+// NewKVStore returns the plugin's KVStore. api is the raw plugin API, used for cluster locks.
+func NewKVStore(client *pluginapi.Client, api cluster.MutexPluginAPI) KVStore {
+	return Client{client: client, api: api}
 }
 
 func hashed(id string) string {
@@ -97,38 +112,105 @@ func hashed(id string) string {
 }
 
 func (kv Client) GetChannelForNumber(number string) (string, error) {
-	var channelID string
-	if err := kv.client.KV.Get(mappingPrefix+number, &channelID); err != nil {
-		return "", errors.Wrap(err, "failed to get number mapping")
+	mappings, err := kv.mappings()
+	if err != nil {
+		return "", err
 	}
-	return channelID, nil
+	return mappings[number], nil
 }
 
 func (kv Client) SetChannelForNumber(number, channelID string) error {
-	_, err := kv.client.KV.Set(mappingPrefix+number, channelID)
-	return errors.Wrap(err, "failed to set number mapping")
+	return kv.updateMappings(func(m map[string]string) { m[number] = channelID })
 }
 
 func (kv Client) DeleteChannelForNumber(number string) error {
-	return errors.Wrap(kv.client.KV.Delete(mappingPrefix+number), "failed to delete number mapping")
+	return kv.updateMappings(func(m map[string]string) { delete(m, number) })
 }
 
 func (kv Client) ListMappings() (map[string]string, error) {
-	keys, err := kv.client.KV.ListKeys(0, maxMappings, pluginapi.WithPrefix(mappingPrefix))
+	return kv.mappings()
+}
+
+// mappings reads the mapping record, migrating the old per-DID records on first use.
+func (kv Client) mappings() (map[string]string, error) {
+	var m map[string]string
+	if err := kv.client.KV.Get(mappingsKey, &m); err != nil {
+		return nil, errors.Wrap(err, "failed to get number mappings")
+	}
+	if m != nil {
+		return m, nil
+	}
+	if err := kv.migrateMappings(); err != nil {
+		return nil, err
+	}
+	if err := kv.client.KV.Get(mappingsKey, &m); err != nil {
+		return nil, errors.Wrap(err, "failed to get number mappings")
+	}
+	if m == nil {
+		m = map[string]string{}
+	}
+	return m, nil
+}
+
+func (kv Client) updateMappings(change func(map[string]string)) error {
+	// Changes queue on a cluster lock; the atomic write alone gives up after a few
+	// conflicts, which several admins mapping numbers at once could cause.
+	ctx, cancel := context.WithTimeout(context.Background(), lockTimeout)
+	defer cancel()
+	unlock, err := kv.lock(ctx, mappingsLockKey)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to list number mappings")
+		return err
 	}
-	out := make(map[string]string, len(keys))
-	for _, key := range keys {
-		var channelID string
-		if err := kv.client.KV.Get(key, &channelID); err != nil {
-			return nil, errors.Wrap(err, "failed to get number mapping")
+	defer unlock()
+
+	// Make sure the record exists, so the update doesn't lose mappings that are yet to migrate.
+	if _, err = kv.mappings(); err != nil {
+		return err
+	}
+	err = kv.client.KV.SetAtomicWithRetries(mappingsKey, func(old []byte) (any, error) {
+		m := map[string]string{}
+		if len(old) > 0 {
+			if decodeErr := json.Unmarshal(old, &m); decodeErr != nil {
+				return nil, errors.Wrap(decodeErr, "failed to decode number mappings")
+			}
 		}
-		if channelID != "" {
-			out[strings.TrimPrefix(key, mappingPrefix)] = channelID
+		change(m)
+		return m, nil
+	})
+	return errors.Wrap(err, "failed to update number mappings")
+}
+
+// migrateMappings builds the mapping record from the per-DID records, scanning every key
+// page by page. It only writes the record if none exists yet, so a node that loses the race
+// keeps the winner's record, and the old records are left alone.
+func (kv Client) migrateMappings() error {
+	m := map[string]string{}
+	for page := 0; ; page++ {
+		keys, err := kv.client.KV.ListKeys(page, listPageSize)
+		if err != nil {
+			return errors.Wrap(err, "failed to list keys")
+		}
+		for _, key := range keys {
+			number, ok := strings.CutPrefix(key, mappingPrefix)
+			if !ok {
+				continue
+			}
+			var channelID string
+			if err := kv.client.KV.Get(key, &channelID); err != nil {
+				return errors.Wrap(err, "failed to get number mapping")
+			}
+			if channelID != "" {
+				m[number] = channelID
+			}
+		}
+		if len(keys) < listPageSize {
+			break
 		}
 	}
-	return out, nil
+	if _, err := kv.client.KV.Set(mappingsKey, m, pluginapi.SetAtomic(nil)); err != nil {
+		return errors.Wrap(err, "failed to save number mappings")
+	}
+	return nil
 }
 
 func convKey(did, remote string) string {
@@ -159,6 +241,22 @@ func (kv Client) SaveConversation(conv *Conversation) error {
 		return errors.Wrap(err, "failed to save conversation root")
 	}
 	return nil
+}
+
+func (kv Client) LockConversation(ctx context.Context, did, remote string) (func(), error) {
+	return kv.lock(ctx, lockPrefix+hashed(did+"_"+remote))
+}
+
+// lock takes a cluster-wide lock on key; call the returned func to release it.
+func (kv Client) lock(ctx context.Context, key string) (func(), error) {
+	mutex, err := cluster.NewMutex(kv.api, key)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to create lock")
+	}
+	if err := mutex.LockWithContext(ctx); err != nil {
+		return nil, errors.Wrap(err, "failed to take lock")
+	}
+	return mutex.Unlock, nil
 }
 
 func (kv Client) MarkSMSSeen(smsID string) (bool, error) {

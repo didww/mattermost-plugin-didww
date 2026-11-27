@@ -54,7 +54,11 @@ type Inbound struct {
 	Text string
 }
 
-const sendTimeout = 45 * time.Second
+const (
+	sendTimeout = 45 * time.Second
+	// lockTimeout bounds the wait for another node creating the same conversation thread.
+	lockTimeout = 10 * time.Second
+)
 
 type Service struct {
 	posts  Posts
@@ -63,9 +67,6 @@ type Service struct {
 	log    Logger
 	sender func() (didww.SMSSender, error)
 	botID  func() string
-
-	// convLock keeps two messages from one number from each creating a thread on this node.
-	convLock sync.Mutex
 
 	mappingsLock      sync.Mutex
 	mappingsByChannel map[string][]string
@@ -155,8 +156,15 @@ func (s *Service) deliverInbound(did, remote, text string) error {
 // ensureConversation returns the conversation thread for did and remote in channelID,
 // starting a new thread if there's none, its root was deleted, or the number was remapped.
 func (s *Service) ensureConversation(did, remote, channelID string) (*kvstore.Conversation, error) {
-	s.convLock.Lock()
-	defer s.convLock.Unlock()
+	// The lock is cluster-wide: two messages from one number arriving on different nodes
+	// must not each start a thread.
+	ctx, cancel := context.WithTimeout(context.Background(), lockTimeout)
+	defer cancel()
+	unlock, err := s.store.LockConversation(ctx, did, remote)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 
 	conv, err := s.store.GetConversation(did, remote)
 	if err != nil {

@@ -59,7 +59,7 @@ Then map numbers to channels: `/didww map +12125551234 ~support`.
 - **Unmapped numbers.** SMS and calls to numbers without a mapping are acknowledged and dropped, with a warning in the server log.
 - **Mentions in SMS.** Text from SMS can't trigger mentions: `@` is followed by a zero-width space, so `@channel` in an SMS doesn't notify anyone.
 - **Message length.** Outbound messages are limited to 1,600 characters. DIDWW's 10 requests/second limit is handled with retries.
-- **Clusters.** The plugin runs on every node of a cluster. Events for a single call are serialized per node; DIDWW delivers them in order, so cross-node races are unlikely.
+- **Clusters.** The plugin runs on every node of a cluster. Creating an SMS conversation thread and changing number mappings take cluster-wide locks, so two nodes can't start duplicate threads or overwrite each other's mappings. Events for a single call are serialized per node; DIDWW delivers them in order, so cross-node races are unlikely.
 
 ## Development
 
