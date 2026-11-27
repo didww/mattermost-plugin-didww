@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -335,4 +336,24 @@ func TestThreadLookupCache(t *testing.T) {
 		e.svc.HandlePosted(reply)
 		assert.Len(t, e.sender.sent, 1)
 	})
+}
+
+func TestConcurrentInboundStartsOneThread(t *testing.T) {
+	e := newEnv(t)
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			assert.NoError(t, e.svc.HandleInbound(Inbound{ID: model.NewId(), From: remote, To: did, Text: "hi"}))
+		})
+	}
+	wg.Wait()
+
+	var roots int
+	for _, p := range e.posts.Created {
+		if p.RootId == "" {
+			roots++
+		}
+	}
+	assert.Equal(t, 1, roots)
+	assert.Len(t, e.posts.Created, 11)
 }

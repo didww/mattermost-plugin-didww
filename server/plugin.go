@@ -44,7 +44,7 @@ type Plugin struct {
 // OnActivate is invoked when the plugin is activated. If an error is returned, the plugin will be deactivated.
 func (p *Plugin) OnActivate() error {
 	p.client = pluginapi.NewClient(p.API, p.Driver)
-	p.kvstore = kvstore.NewKVStore(p.client)
+	p.kvstore = kvstore.NewKVStore(p.client, p.API)
 
 	botUserID, err := p.client.Bot.EnsureBot(&model.Bot{
 		Username:    "didww",

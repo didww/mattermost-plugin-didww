@@ -2,6 +2,7 @@
 package kvstoretest
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"sync"
@@ -20,6 +21,9 @@ type Mem struct {
 	Buys     map[string]*kvstore.PendingBuy
 	// FailSaveCall makes SaveCall fail.
 	FailSaveCall bool
+
+	locksMu sync.Mutex
+	locks   map[string]chan struct{}
 }
 
 var _ kvstore.KVStore = (*Mem)(nil)
@@ -143,4 +147,34 @@ func (m *Mem) TakePendingBuy(token string) (*kvstore.PendingBuy, error) {
 	buy := m.Buys[token]
 	delete(m.Buys, token)
 	return buy, nil
+}
+
+// LockConversation locks per did and remote within the process, like the cluster lock does
+// across nodes.
+func (m *Mem) LockConversation(ctx context.Context, did, remote string) (func(), error) {
+	key := did + "_" + remote
+	for {
+		m.locksMu.Lock()
+		if m.locks == nil {
+			m.locks = map[string]chan struct{}{}
+		}
+		held, busy := m.locks[key]
+		if !busy {
+			done := make(chan struct{})
+			m.locks[key] = done
+			m.locksMu.Unlock()
+			return func() {
+				m.locksMu.Lock()
+				delete(m.locks, key)
+				m.locksMu.Unlock()
+				close(done)
+			}, nil
+		}
+		m.locksMu.Unlock()
+		select {
+		case <-held:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 }
