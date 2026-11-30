@@ -27,6 +27,9 @@ const (
 // ErrRejected wraps a 4xx answer from SMS OUT that retrying won't fix.
 var ErrRejected = errors.New("rejected by DIDWW")
 
+// ErrInvalidEndpoint wraps the reason the SMS OUT endpoint setting was refused.
+var ErrInvalidEndpoint = errors.New("invalid SMS OUT endpoint")
+
 // ErrUnconfirmed wraps a failure after the request may have reached DIDWW (a timeout, a
 // dropped connection or a 5xx answer): the SMS may or may not have been sent. These are
 // never retried, because DIDWW has no idempotency key and a retry could send it twice.
@@ -63,14 +66,14 @@ func NewSMSSender(endpoint, username, password string, allowInsecure bool) (SMSS
 func ValidateSMSOutEndpoint(endpoint string, allowInsecure bool) error {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Host == "" {
-		return errors.New("SMS OUT endpoint must be an absolute URL")
+		return fmt.Errorf("%w: it must be an absolute URL", ErrInvalidEndpoint)
 	}
 	if allowInsecure {
 		return nil
 	}
 	host := strings.ToLower(u.Hostname())
 	if u.Scheme != "https" || (host != "sms-out.didww.com" && !strings.HasSuffix(host, ".sms-out.didww.com")) {
-		return errors.New("SMS OUT endpoint must be https://sms-out.didww.com or a regional https://*.sms-out.didww.com endpoint")
+		return fmt.Errorf("%w: it must be https://sms-out.didww.com or a regional https://*.sms-out.didww.com endpoint", ErrInvalidEndpoint)
 	}
 	return nil
 }

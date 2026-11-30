@@ -140,11 +140,31 @@ func (h *Handler) webhookSecretRequired(next http.Handler) http.Handler {
 		provided := r.Header.Get(webhookAuthHeader)
 		// ConstantTimeCompare keeps response timing from revealing how much of the secret matched.
 		if secret == "" || subtle.ConstantTimeCompare([]byte(provided), []byte(secret)) != 1 {
+			h.warnRejectedWebhook(r, secret == "")
 			writeError(w, r, http.StatusUnauthorized, "Invalid webhook secret", nil)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// authWarnInterval spaces out the warnings about rejected webhook calls. Anyone can reach the
+// webhook routes, and a warning per call would let them flood the log.
+const authWarnInterval = time.Minute
+
+// warnRejectedWebhook logs why DIDWW's deliveries aren't arriving, which is otherwise
+// invisible to an admin who mistyped the secret in DIDWW or never generated one.
+func (h *Handler) warnRejectedWebhook(r *http.Request, secretUnset bool) {
+	now := time.Now().UnixNano()
+	last := h.lastAuthWarn.Load()
+	if (last != 0 && now-last < int64(authWarnInterval)) || !h.lastAuthWarn.CompareAndSwap(last, now) {
+		return
+	}
+	message := "Rejected a webhook call with a missing or wrong " + webhookAuthHeader + " header. It must carry the webhook secret from the DIDWW plugin settings."
+	if secretUnset {
+		message = "Rejected a webhook call because the webhook secret isn't set. Generate it in the DIDWW plugin settings and send it in the " + webhookAuthHeader + " header."
+	}
+	requestLogger(r).With(logger.LogContext{"path": r.URL.Path}).Warnf("%s Further rejections aren't logged for a minute.", message)
 }
 
 type errorResponse struct {

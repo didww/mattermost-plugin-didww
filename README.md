@@ -23,7 +23,7 @@ In **System Console → Plugins → DIDWW**:
 | Setting | Purpose |
 |---|---|
 | DIDWW API key / environment | API v3 key for `/didww` account commands (production or sandbox). |
-| SMS OUT endpoint, username, password | Credentials of a DIDWW **SMS HTTP OUT** trunk, used to send replies. Whitelist the Mattermost server's public IP on that trunk. The endpoint must be `https://sms-out.didww.com` or a regional `https://*.sms-out.didww.com`. |
+| SMS OUT endpoint, username, password | Credentials of a DIDWW **SMS HTTP OUT** trunk, used to send replies. Whitelist the Mattermost server's public IP on that trunk. The endpoint must be `https://sms-out.didww.com` or a regional `https://*.sms-out.didww.com`; with any other value SMS aren't sent, the sender is told why, and the server log has a warning. |
 | Webhook secret | Click **Regenerate**. DIDWW must send it in an `X-Webhook-Secret` header; webhooks are rejected while it's empty. |
 
 Then map numbers to channels: `/didww map +12125551234 ~support`.
@@ -56,7 +56,9 @@ Then map numbers to channels: `/didww map +12125551234 ~support`.
 
 - **Who can text.** Any member of a mapped channel can reply by SMS from that channel's number. Map a number only to channels whose members should be able to send from it.
 - **Redeliveries.** DIDWW retries an SMS for an hour after an error response. Each `SMS_UUID` is processed once, and a delivery that failed to post is processed again on retry. Re-sent CDRs are skipped too.
+- **Sender names.** An SMS from a sender name instead of a number (for example a bank's alert) gets a thread of its own. Such senders can't receive SMS, so replies in that thread aren't sent, and their author gets a private note saying so.
 - **Unmapped numbers.** SMS and calls to numbers without a mapping are acknowledged and dropped, with a warning in the server log.
+- **Rejected webhooks.** A webhook call with a missing or wrong secret, or a malformed SMS or call event, is refused with a warning in the server log (at most one a minute for a wrong secret). The log never includes the message text.
 - **Mentions in SMS.** Text from SMS can't trigger mentions: `@` is followed by a zero-width space, so `@channel` in an SMS doesn't notify anyone.
 - **Message length.** Outbound messages are limited to 1,600 characters. DIDWW's 10 requests/second limit is handled with retries.
 - **Clusters.** The plugin runs on every node of a cluster. Creating an SMS conversation thread and changing number mappings take cluster-wide locks, so two nodes can't start duplicate threads or overwrite each other's mappings. Events for a single call are serialized per node; DIDWW delivers them in order, so cross-node races are unlikely.

@@ -15,11 +15,13 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/gorilla/mux"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
+	"github.com/mattermost/mattermost/server/public/pluginapi/experimental/bot/logger"
 
 	"github.com/didww/mattermost-plugin-didww/server/calls"
 	"github.com/didww/mattermost-plugin-didww/server/sms"
@@ -62,6 +64,9 @@ type Handler struct {
 	buys          BuyConfirmer
 	webhookSecret func() string
 	router        *mux.Router
+
+	// lastAuthWarn is when a rejected webhook call was last logged, in Unix nanoseconds.
+	lastAuthWarn atomic.Int64
 }
 
 // NewHandler reads webhookSecret on every request, so a changed setting applies without reactivating the plugin.
@@ -126,6 +131,7 @@ func readBody(r *http.Request) ([]byte, error) {
 }
 
 func writeBodyError(w http.ResponseWriter, r *http.Request, err error) {
+	requestLogger(r).Warnf("Rejected a webhook call from DIDWW: the body is too large or can't be read")
 	if errors.Is(err, errBodyTooLarge) {
 		writeError(w, r, http.StatusRequestEntityTooLarge, "Request body too large", nil)
 		return
@@ -141,6 +147,12 @@ func (h *Handler) handleSMS(w http.ResponseWriter, r *http.Request) {
 	}
 	msg, err := parseInboundSMS(r.Header.Get("Content-Type"), body, r.URL.Query())
 	if err != nil {
+		// DIDWW retries a rejected SMS for an hour and then drops it, so an admin has to see
+		// this. The parse error isn't logged, since it can quote the message.
+		requestLogger(r).With(logger.LogContext{
+			"content_type": r.Header.Get("Content-Type"),
+			"body_bytes":   len(body),
+		}).Warnf("Rejected an inbound SMS: SMS_SRC_ADDR, SMS_DST_ADDR or the text is missing or malformed. Check the body of the SMS HTTP IN trunk in DIDWW.")
 		writeError(w, r, http.StatusBadRequest, "Request must include SMS_SRC_ADDR, SMS_DST_ADDR and SMS_TEXT or SMS_TEXT_BASE64_ENCODED", nil)
 		return
 	}
@@ -154,6 +166,7 @@ func (h *Handler) handleSMS(w http.ResponseWriter, r *http.Request) {
 		requestLogger(r).Warnf("Dropped an inbound SMS for a number that isn't mapped to a channel. Map it with /didww map.")
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, sms.ErrInvalid):
+		requestLogger(r).Warnf("Rejected an inbound SMS: its source or destination isn't a valid number or sender name")
 		writeError(w, r, http.StatusBadRequest, "Invalid phone number", nil)
 	default:
 		// A non-2xx answer makes DIDWW retry the delivery for up to an hour.
@@ -250,6 +263,7 @@ func (h *Handler) handleCallEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	events, err := parseEvents(body)
 	if err != nil {
+		requestLogger(r).Warnf("Rejected call events from DIDWW: the body isn't a JSON event or a batch of up to %d", maxEventsPerRequest)
 		writeError(w, r, http.StatusBadRequest, "Request must contain JSON call events", nil)
 		return
 	}

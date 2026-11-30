@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"unicode"
 )
 
 // ErrNotConfigured is returned when the credentials a call needs are missing from the plugin settings.
@@ -97,10 +98,36 @@ func IsValidNumber(number string) bool {
 	return len(number) >= 6 && len(number) <= 15 && NormalizeNumber(number) == number
 }
 
-// FormatNumber renders a normalized number for display.
+// NormalizeSender is NormalizeNumber for the sender of an inbound SMS, which can be an
+// alphanumeric sender ID ("Google", "AMZN2") instead of a phone number. A sender ID keeps its
+// letters, digits, spaces, "-" and "&"; everything else is dropped, so the name can't carry
+// mentions or markdown into a post.
+func NormalizeSender(sender string) string {
+	if !strings.ContainsFunc(sender, unicode.IsLetter) {
+		return NormalizeNumber(sender)
+	}
+	var b strings.Builder
+	for _, r := range sender {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == ' ' || r == '-' || r == '&' {
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// IsSenderID reports whether a normalized sender is an alphanumeric sender ID, which can't
+// be called or sent an SMS.
+func IsSenderID(sender string) bool {
+	return sender != "" && NormalizeNumber(sender) != sender
+}
+
+// FormatNumber renders a normalized number or sender ID for display.
 func FormatNumber(number string) string {
 	if number == "" {
 		return "unknown"
+	}
+	if IsSenderID(number) {
+		return number
 	}
 	return "+" + number
 }

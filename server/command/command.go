@@ -220,6 +220,10 @@ func (h *Handler) sms(args *model.CommandArgs, params []string) (*model.CommandR
 		return ephemeral(fmt.Sprintf("Check the numbers (digits in international format) and keep the message under %d characters.", didww.MaxSMSLength)), nil
 	case errors.Is(err, didww.ErrNotConfigured):
 		return ephemeral("SMS sending isn't configured. Ask a system admin to set the SMS OUT credentials in the DIDWW plugin settings."), nil
+	case errors.Is(err, didww.ErrInvalidEndpoint):
+		return ephemeral(sms.InvalidEndpointMessage), nil
+	case errors.Is(err, sms.ErrSentNotRecorded):
+		return ephemeral("The SMS **was sent**, but it couldn't be recorded in a conversation thread. Don't send it again, or the recipient gets it twice."), nil
 	case errors.Is(err, didww.ErrRejected):
 		return ephemeral("DIDWW rejected the SMS. Check that the number can send SMS and that the SMS OUT trunk allows this server's IP."), nil
 	case errors.Is(err, didww.ErrUnconfirmed):

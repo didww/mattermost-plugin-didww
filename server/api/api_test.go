@@ -120,6 +120,73 @@ func TestWebhookAuth(t *testing.T) {
 	}
 }
 
+// warnRecorder keeps the warnings the handler logs.
+type warnRecorder struct {
+	quietAPI
+	warns []string
+}
+
+func (w *warnRecorder) LogWarn(msg string, _ ...any) { w.warns = append(w.warns, msg) }
+
+func TestRejectedWebhooksAreLogged(t *testing.T) {
+	newHandler := func(secret string, smsErr error) (*Handler, *warnRecorder) {
+		rec := &warnRecorder{quietAPI: quietAPI{&plugintest.API{}}}
+		return NewHandler(rec, &fakeSMS{err: smsErr}, &fakeCalls{}, &fakeBuys{}, func() string { return secret }), rec
+	}
+	do := func(h *Handler, r *http.Request) int {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(&plugin.Context{}, w, r)
+		return w.Code
+	}
+	valid := []byte(`{"SMS_SRC_ADDR":"1555","SMS_DST_ADDR":"12125551234","SMS_TEXT":"x"}`)
+
+	t.Run("wrong secret, once a minute", func(t *testing.T) {
+		h, rec := newHandler(secret, nil)
+		for range 3 {
+			r := webhook(http.MethodPost, "/webhook/sms", "application/json", valid)
+			r.Header.Set(webhookAuthHeader, "wrong")
+			require.Equal(t, http.StatusUnauthorized, do(h, r))
+		}
+		require.Len(t, rec.warns, 1)
+		assert.Contains(t, rec.warns[0], "missing or wrong "+webhookAuthHeader)
+		assert.NotContains(t, rec.warns[0], secret)
+	})
+
+	t.Run("unset secret", func(t *testing.T) {
+		h, rec := newHandler("", nil)
+		require.Equal(t, http.StatusUnauthorized, do(h, webhook(http.MethodPost, "/webhook/sms", "application/json", valid)))
+		require.Len(t, rec.warns, 1)
+		assert.Contains(t, rec.warns[0], "secret isn't set")
+	})
+
+	t.Run("malformed SMS, without its content", func(t *testing.T) {
+		h, rec := newHandler(secret, nil)
+		body := []byte(`{"SMS_SRC_ADDR":"1555","SMS_TEXT_BASE64_ENCODED":"private text"}`)
+		require.Equal(t, http.StatusBadRequest, do(h, webhook(http.MethodPost, "/webhook/sms", "application/json", body)))
+		require.Len(t, rec.warns, 1)
+		assert.Contains(t, rec.warns[0], "Rejected an inbound SMS")
+		assert.NotContains(t, rec.warns[0], "private")
+	})
+
+	t.Run("invalid number", func(t *testing.T) {
+		h, rec := newHandler(secret, sms.ErrInvalid)
+		require.Equal(t, http.StatusBadRequest, do(h, webhook(http.MethodPost, "/webhook/sms", "application/json", valid)))
+		require.Len(t, rec.warns, 1)
+	})
+
+	t.Run("malformed call events", func(t *testing.T) {
+		h, rec := newHandler(secret, nil)
+		require.Equal(t, http.StatusBadRequest, do(h, webhook(http.MethodPost, "/webhook/call-events", "application/json", []byte("nope"))))
+		require.Len(t, rec.warns, 1)
+	})
+
+	t.Run("accepted deliveries are quiet", func(t *testing.T) {
+		h, rec := newHandler(secret, nil)
+		require.Equal(t, http.StatusNoContent, do(h, webhook(http.MethodPost, "/webhook/sms", "application/json", valid)))
+		assert.Empty(t, rec.warns)
+	})
+}
+
 func TestSMSWebhookFormats(t *testing.T) {
 	want := sms.Inbound{ID: "u1", From: "+15551234567", To: "+12125551234", Text: "Hello, wörld!"}
 

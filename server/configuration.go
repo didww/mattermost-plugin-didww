@@ -91,9 +91,13 @@ func (p *Plugin) OnConfigurationChange() error {
 		return errors.Wrap(err, "failed to load plugin configuration")
 	}
 
+	// A bad endpoint is only reported here. The server just logs an error returned from this
+	// hook, so returning one would leave the plugin on its previous settings, old webhook
+	// secret and API key included, while the System Console shows the new ones as saved.
+	// Sending checks the endpoint again and tells the user why the SMS didn't go out.
 	if configuration.SMSOutEndpoint != "" {
 		if err := didww.ValidateSMSOutEndpoint(configuration.SMSOutEndpoint, p.developerMode()); err != nil {
-			return err
+			p.API.LogWarn("SMS can't be sent until the SMS OUT endpoint setting is corrected", "err", err.Error())
 		}
 	}
 

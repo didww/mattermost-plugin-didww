@@ -23,6 +23,24 @@ func TestNormalizeNumber(t *testing.T) {
 	assert.Equal(t, "+12125551234", FormatNumber("12125551234"))
 }
 
+func TestNormalizeSender(t *testing.T) {
+	for raw, want := range map[string]string{
+		"+1 (555) 123-4567": "15551234567",
+		"Google":            "Google",
+		" AMZN2 ":           "AMZN2",
+		"My-Bank & Co":      "My-Bank & Co",
+		"@channel **x**":    "channel x",
+		"[a](http://b.c)":   "ahttpbc",
+		"***":               "",
+	} {
+		assert.Equal(t, want, NormalizeSender(raw), raw)
+	}
+	assert.True(t, IsSenderID("Google"))
+	assert.False(t, IsSenderID("15551234567"))
+	assert.False(t, IsSenderID(""))
+	assert.Equal(t, "Google", FormatNumber("Google"))
+}
+
 func TestValidateSMSOutEndpoint(t *testing.T) {
 	for endpoint, ok := range map[string]bool{
 		"https://sms-out.didww.com":          true,
@@ -35,7 +53,12 @@ func TestValidateSMSOutEndpoint(t *testing.T) {
 	} {
 		err := ValidateSMSOutEndpoint(endpoint, false)
 		assert.Equal(t, ok, err == nil, endpoint)
+		if !ok {
+			assert.ErrorIs(t, err, ErrInvalidEndpoint, endpoint)
+		}
 	}
+	_, err := NewSMSSender("https://evil.com", "user", "pass", false)
+	assert.ErrorIs(t, err, ErrInvalidEndpoint)
 	assert.NoError(t, ValidateSMSOutEndpoint("http://localhost:9999", true))
 }
 
