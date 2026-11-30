@@ -152,7 +152,7 @@ func (s *Service) deliverInbound(did, remote, text string) error {
 		UserId:    s.botID(),
 		ChannelId: conv.ChannelID,
 		RootId:    conv.RootID,
-		Message:   fmt.Sprintf("**%s:** %s", didww.FormatNumber(remote), NeutralizeMentions(text)),
+		Message:   fmt.Sprintf("**%s:** %s", didww.FormatNumber(remote), NeutralizeMentions(EscapeMarkdown(text))),
 	}
 	post.AddProp("didww_sms_direction", "in")
 	return s.posts.CreatePost(post)
@@ -372,12 +372,13 @@ func (s *Service) recordSent(userID, channelID, did, remote, text string) (*kvst
 	if err != nil {
 		return nil, err
 	}
-	// The record is a bot post, so HandlePosted doesn't send it a second time.
+	// The record is a bot post, so HandlePosted doesn't send it a second time. It shows the
+	// text as the recipient got it: SMS carry no formatting.
 	record := &model.Post{
 		UserId:    s.botID(),
 		ChannelId: channelID,
 		RootId:    conv.RootID,
-		Message:   fmt.Sprintf("**Sent by @%s:** %s", s.username(userID), NeutralizeMentions(text)),
+		Message:   fmt.Sprintf("**Sent by @%s:** %s", s.username(userID), NeutralizeMentions(EscapeMarkdown(text))),
 	}
 	record.AddProp("didww_sms_direction", "out")
 	if err := s.posts.CreatePost(record); err != nil {
