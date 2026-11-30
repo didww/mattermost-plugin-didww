@@ -26,7 +26,7 @@ go vet ./... && golangci-lint run ./...        # server lint
 make test                                      # full check before pushing
 ```
 
-`make help` lists the rest (deploy, watch, release bumps, debugger attach).
+`make help` lists the rest (deploy, release bumps, debugger attach).
 
 ## Architecture
 
