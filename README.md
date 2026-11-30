@@ -59,6 +59,7 @@ Then map numbers to channels: `/didww map +12125551234 ~support`.
 - **Sender names.** An SMS from a sender name instead of a number (for example a bank's alert) gets a thread of its own. Such senders can't receive SMS, so replies in that thread aren't sent, and their author gets a private note saying so.
 - **Unmapped numbers.** SMS and calls to numbers without a mapping are acknowledged and dropped, with a warning in the server log.
 - **Rejected webhooks.** A webhook call with a missing or wrong secret, or a malformed SMS or call event, is refused with a warning in the server log (at most one a minute for a wrong secret). The log never includes the message text.
+- **Formatting in SMS.** SMS text is shown as it was written. Markdown in it isn't rendered, so an SMS can't post an image, a link that hides its target, a heading or anything else that looks like more than a text message. Web addresses stay clickable and show where they lead.
 - **Mentions in SMS.** Text from SMS can't trigger mentions: `@` is followed by a zero-width space, so `@channel` in an SMS doesn't notify anyone.
 - **Message length.** Outbound messages are limited to 1,600 characters. DIDWW's 10 requests/second limit is handled with retries.
 - **Clusters.** The plugin runs on every node of a cluster. Creating an SMS conversation thread and changing number mappings take cluster-wide locks, so two nodes can't start duplicate threads or overwrite each other's mappings. Events for a single call are serialized per node; DIDWW delivers them in order, so cross-node races are unlikely.
