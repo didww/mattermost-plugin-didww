@@ -13,7 +13,7 @@ On `/plugins/{id}/...` requests the server strips spoofed `Mattermost-User-ID` a
 - Slash commands: the server only checks that the user can post in the channel. Admin subcommands check permissions themselves; replies stay ephemeral unless the channel should see them.
 - Routes outside `/api/v1` are unauthenticated. Verify callers with a `"type": "generated"`, `"secret": true` setting compared via `crypto/subtle.ConstantTimeCompare`, or the provider's HMAC over the raw body. Reject everything while the secret is unset; read it from a header, never the query string.
 - Requests from other plugins have an empty `Mattermost-User-ID` and the caller in `Mattermost-Plugin-ID`; routes for them check an allowlist.
-- `public/` is served to anyone. Never put secrets or private data there.
+- A `public/` folder at the repository root, if one is added, is bundled and served to anyone. Never put secrets or private data there.
 - Interactive actions, dialog submissions and `post.Props` in hooks are user-controlled. Re-check permissions, and identify the plugin's own posts by `post.UserId`, not by a prop.
 - Validate IDs with `model.IsValidId`, check enums and lengths, keep `limitRequestBody`, and cap page sizes.
 - `PublishWebSocketEvent` payloads are readable by every recipient: broadcast to a `ChannelId` or `UserId`, never to all users unless the data is public.
@@ -30,7 +30,7 @@ On `/plugins/{id}/...` requests the server strips spoofed `Mattermost-User-ID` a
 
 - **Integration tests** (none yet; add them in `server/api`) are the default for anything that goes through the Mattermost server: plugin API calls, hooks, KV persistence, permissions, HTTP routing, activation. `testhelper.Setup(t)` runs Postgres and Mattermost via testcontainers and deploys the bundle from `dist/` (see `go doc github.com/mattermost/mattermost/server/public/pluginapi/testhelper`). Each `Setup` resets the server (~10s), so group related assertions into one test.
 - **Plain unit tests** (the rest of `server/api/api_test.go`) for logic that doesn't need a real server, e.g. drive `Handler.ServeHTTP` with `httptest` from a `NewHandler` built on `plugintest.API`.
-- **Mocked-API unit tests** (`server/command/command_test.go`) only for error paths a real server can't easily produce: `plugintest.API` wrapped in `pluginapi.NewClient`, or the mockgen mocks in `server/command/mocks` and `server/store/kvstore/mocks`. They encode assumptions about the server, so avoid them otherwise.
+- **Mocked-API unit tests** (`server/configuration_test.go`) only for what the fakes can't reach, such as hooks that call the plugin API directly: build them on `plugintest.API`. They encode assumptions about the server, so avoid them otherwise.
 - Every new route gets a test for the denied case (401/403), not just the happy path.
 - testify `require`/`assert`, table-driven when there's more than one case of the same shape, no new test or mocking libraries. Don't assert implementation details like validation order.
 
