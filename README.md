@@ -47,7 +47,7 @@ Then map numbers to channels: `/didww map +12125551234 ~support`.
 |---|---|
 | `/didww sms <from-did> <to-number> <message>` | Members of the channel the number is mapped to |
 | `/didww map <did> [~channel]`, `unmap <did>`, `mappings` | System admins |
-| `/didww balance`, `numbers [prefix]`, `trunks` | System admins |
+| `/didww balance`, `numbers [digits]`, `trunks` | System admins |
 | `/didww coverage <country-iso> [area]`, `buy <sku-id>` | System admins (purchases need a button confirmation) |
 | `/didww route <did> <trunk-id>` | System admins |
 | `/didww webhook-urls` | System admins |
@@ -57,6 +57,7 @@ Then map numbers to channels: `/didww map +12125551234 ~support`.
 - **Who can text.** Any member of a mapped channel can reply by SMS from that channel's number. Map a number only to channels whose members should be able to send from it.
 - **Redeliveries.** DIDWW retries an SMS for an hour after an error response. Each `SMS_UUID` is processed once, and a delivery that failed to post is processed again on retry. Re-sent CDRs are skipped too.
 - **Sender names.** An SMS from a sender name instead of a number (for example a bank's alert) gets a thread of its own. Such senders can't receive SMS, so replies in that thread aren't sent, and their author gets a private note saying so.
+- **Files.** An SMS can't carry files. The text of a reply with attachments is sent without them, a reply with only attachments isn't sent, and the author gets a private note either way.
 - **Unmapped numbers.** SMS and calls to numbers without a mapping are acknowledged and dropped, with a warning in the server log.
 - **Rejected webhooks.** A webhook call with a missing or wrong secret, or a malformed SMS or call event, is refused with a warning in the server log (at most one a minute for a wrong secret). The log never includes the message text.
 - **Formatting in SMS.** SMS text is shown as it was written. Markdown in it isn't rendered, so an SMS can't post an image, a link that hides its target, a heading or anything else that looks like more than a text message. Web addresses stay clickable and show where they lead.

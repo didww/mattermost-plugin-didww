@@ -16,6 +16,10 @@ var ErrNotConfigured = errors.New("not configured")
 // ErrNotFound is returned when a DID or country doesn't exist on the account.
 var ErrNotFound = errors.New("not found")
 
+// ErrOrderUnconfirmed means DIDWW didn't answer an order request in time: the order may or
+// may not have been placed.
+var ErrOrderUnconfirmed = errors.New("order unconfirmed")
+
 // Balance is the account's prepaid balance, as decimal strings in the account currency.
 type Balance struct {
 	TotalBalance string
@@ -69,7 +73,9 @@ type Trunk struct {
 // AccountAPI is the subset of the DIDWW API v3 the slash commands use.
 type AccountAPI interface {
 	Balance(ctx context.Context) (*Balance, error)
-	ListDIDs(ctx context.Context, numberPrefix string, limit int) ([]DID, error)
+	// ListDIDs lists up to limit of the account's numbers, in order; digits, if set, keeps
+	// those that contain it. more reports that there may be further matches.
+	ListDIDs(ctx context.Context, digits string, limit int) (dids []DID, more bool, err error)
 	Coverage(ctx context.Context, countryISO, areaName string, limit int) ([]CoverageGroup, error)
 	BuySKU(ctx context.Context, skuID string) (*Order, error)
 	ListVoiceTrunks(ctx context.Context, limit int) ([]Trunk, error)
