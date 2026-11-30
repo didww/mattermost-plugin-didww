@@ -85,3 +85,15 @@ Code layout (`server/`):
 | `command/` | `/didww` |
 | `api/` | Webhooks and the purchase button |
 | `store/kvstore/` | Plugin KV records |
+
+## Contributing
+
+Bug reports and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## Security
+
+Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md), not in a public issue.
+
+## License
+
+[Apache License 2.0](LICENSE).

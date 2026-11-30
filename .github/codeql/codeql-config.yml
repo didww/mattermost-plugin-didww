@@ -6,7 +6,4 @@ query-filters:
 
 paths-ignore:
   - '**/*_test.go'
-  - '**/*.test.*'
-  - '**/mocks/**'
-  - webapp/dist
   - server/dist
