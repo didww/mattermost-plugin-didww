@@ -2,6 +2,8 @@ package didww
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -47,12 +49,43 @@ func (a *sdkAccount) Balance(ctx context.Context) (*Balance, error) {
 	return &Balance{TotalBalance: b.TotalBalance, Balance: b.Balance, Credit: b.Credit}, nil
 }
 
-func (a *sdkAccount) ListDIDs(ctx context.Context, numberPrefix string, limit int) ([]DID, error) {
-	params := sdk.NewQueryParams().Include("voice_in_trunk").Sort("number").Page(1, limit)
-	if numberPrefix != "" {
-		params = params.Filter("number", numberPrefix)
+// The API's "number" filter matches whole numbers only, so a search by part of a number reads
+// the account's numbers page by page and filters them here, up to didScanPages pages.
+const (
+	didPageSize  = 100
+	didScanPages = 20
+)
+
+func (a *sdkAccount) ListDIDs(ctx context.Context, digits string, limit int) ([]DID, bool, error) {
+	if digits == "" {
+		dids, err := a.listDIDPage(ctx, 1, limit)
+		return dids, len(dids) == limit, err
 	}
-	dids, err := a.client.DIDs().List(ctx, params)
+
+	var out []DID
+	for page := 1; page <= didScanPages; page++ {
+		dids, err := a.listDIDPage(ctx, page, didPageSize)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, d := range dids {
+			if !strings.Contains(d.Number, digits) {
+				continue
+			}
+			if len(out) == limit {
+				return out, true, nil
+			}
+			out = append(out, d)
+		}
+		if len(dids) < didPageSize {
+			return out, false, nil
+		}
+	}
+	return out, true, nil
+}
+
+func (a *sdkAccount) listDIDPage(ctx context.Context, page, size int) ([]DID, error) {
+	dids, err := a.client.DIDs().List(ctx, sdk.NewQueryParams().Include("voice_in_trunk").Sort("number").Page(page, size))
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to list DIDs")
 	}
@@ -126,9 +159,19 @@ func (a *sdkAccount) BuySKU(ctx context.Context, skuID string) (*Order, error) {
 		Items: []orderitem.OrderItem{&orderitem.DidOrderItem{SkuID: skuID, Qty: 1}},
 	})
 	if err != nil {
+		if isTimeout(err) {
+			return nil, fmt.Errorf("%w: %w", ErrOrderUnconfirmed, err)
+		}
 		return nil, errors.Wrap(err, "failed to create order")
 	}
 	return &Order{ID: order.ID, Amount: order.Amount, Status: string(order.Status), Reference: order.Reference}, nil
+}
+
+// isTimeout reports whether a request ran out of time, in which case DIDWW may still have
+// carried it out.
+func isTimeout(err error) bool {
+	var netErr net.Error
+	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout())
 }
 
 func (a *sdkAccount) ListVoiceTrunks(ctx context.Context, limit int) ([]Trunk, error) {

@@ -94,8 +94,8 @@ func Definition() *model.Command {
 	ac.AddCommand(model.NewAutocompleteData("mappings", "", "List number → channel mappings (admin)"))
 	ac.AddCommand(model.NewAutocompleteData("balance", "", "Show the account balance (admin)"))
 
-	numbers := model.NewAutocompleteData("numbers", "[number-prefix]", "List the account's numbers (admin)")
-	numbers.AddTextArgument("Filter by number", "[number-prefix]", "")
+	numbers := model.NewAutocompleteData("numbers", "[digits]", "List the account's numbers (admin)")
+	numbers.AddTextArgument("Only numbers containing these digits", "[digits]", "")
 	ac.AddCommand(numbers)
 
 	ac.AddCommand(model.NewAutocompleteData("trunks", "", "List Voice IN trunks (admin)"))
@@ -134,7 +134,7 @@ const helpText = `##### /didww
 
 System admins:
 * ` + "`/didww map <did> [~channel]`" + ` / ` + "`unmap <did>`" + ` / ` + "`mappings`" + ` - route a number's SMS and call notifications to a channel
-* ` + "`/didww balance`" + `, ` + "`numbers [prefix]`" + `, ` + "`trunks`" + ` - account overview
+* ` + "`/didww balance`" + `, ` + "`numbers [digits]`" + `, ` + "`trunks`" + ` - account overview
 * ` + "`/didww coverage <country-iso> [area]`" + `, ` + "`buy <sku-id>`" + ` - find and buy numbers
 * ` + "`/didww route <did> <trunk-id>`" + ` - route a number's calls to a Voice IN trunk
 * ` + "`/didww webhook-urls`" + ` - URLs and header to configure in DIDWW`
@@ -173,7 +173,7 @@ func (h *Handler) Handle(c *plugin.Context, args *model.CommandArgs) (*model.Com
 	case "trunks":
 		return h.trunks()
 	case "coverage":
-		return h.coverage(params)
+		return h.coverage(args, params)
 	case "buy":
 		return h.buy(args, params)
 	case "route":
@@ -372,10 +372,11 @@ func (h *Handler) balance() (*model.CommandResponse, error) {
 }
 
 func (h *Handler) numbers(params []string) (*model.CommandResponse, error) {
-	prefix := ""
+	digits := ""
 	if len(params) > 0 {
-		prefix = didww.NormalizeNumber(params[0])
-		if prefix == "" || len(prefix) > 15 {
+		// Joined, so a number typed with spaces, as in "+1 212", still filters.
+		digits = didww.NormalizeNumber(strings.Join(params, ""))
+		if digits == "" || len(digits) > 15 {
 			return ephemeral("Filter by digits, e.g. `/didww numbers 1212`."), nil
 		}
 	}
@@ -386,7 +387,7 @@ func (h *Handler) numbers(params []string) (*model.CommandResponse, error) {
 	}
 	defer cancel()
 
-	dids, err := api.ListDIDs(ctx, prefix, listLimit)
+	dids, more, err := api.ListDIDs(ctx, digits, listLimit)
 	if err != nil {
 		return apiError("list numbers", err), nil
 	}
@@ -408,8 +409,8 @@ func (h *Handler) numbers(params []string) (*model.CommandResponse, error) {
 		}
 		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s |\n", didww.FormatNumber(d.Number), status, d.ChannelCount, cell(d.VoiceTrunk), cell(d.Description))
 	}
-	if len(dids) == listLimit {
-		fmt.Fprintf(&b, "\nShowing the first %d. Filter with `/didww numbers <prefix>`.", listLimit)
+	if more {
+		b.WriteString("\nThere may be more. Narrow the list with `/didww numbers <digits>`.")
 	}
 	return ephemeral(b.String()), nil
 }
@@ -445,7 +446,7 @@ func (h *Handler) trunks() (*model.CommandResponse, error) {
 	return ephemeral(b.String()), nil
 }
 
-func (h *Handler) coverage(params []string) (*model.CommandResponse, error) {
+func (h *Handler) coverage(args *model.CommandArgs, params []string) (*model.CommandResponse, error) {
 	if len(params) < 1 || !isoPattern.MatchString(params[0]) {
 		return ephemeral("Usage: `/didww coverage <country-iso> [area]`, e.g. `/didww coverage US New York`."), nil
 	}
@@ -469,14 +470,19 @@ func (h *Handler) coverage(params []string) (*model.CommandResponse, error) {
 	}
 
 	var b strings.Builder
+	offers := map[string]kvstore.Offer{}
 	b.WriteString("| Area | Prefix | Features | SKU ID | Setup | Monthly | Channels |\n|---|---|---|---|---|---|---|\n")
 	for _, g := range groups {
 		for _, s := range g.SKUs {
+			offers[s.ID] = kvstore.Offer{AreaName: g.AreaName, Prefix: g.Prefix, SetupPrice: s.SetupPrice, MonthlyPrice: s.MonthlyPrice, ChannelsIncluded: s.ChannelsIncluded}
 			fmt.Fprintf(&b, "| %s | %s | %s | `%s` | %s | %s | %d |\n",
 				cell(g.AreaName), cell(g.Prefix), cell(describeFeatures(g.Features)), s.ID, s.SetupPrice, s.MonthlyPrice, s.ChannelsIncluded)
 		}
 	}
 	b.WriteString("\nBuy one with `/didww buy <sku-id>`. SKUs with 0 channels need capacity before they can take calls.")
+	// Remembered so that /didww buy can show what the SKU is. The search still succeeded if
+	// this fails; buy then asks without the details.
+	_ = h.Store.SaveOffers(args.UserId, offers)
 	return ephemeral(b.String()), nil
 }
 
@@ -549,7 +555,7 @@ func (h *Handler) buy(args *model.CommandArgs, params []string) (*model.CommandR
 	// a session, so /api/v1 rejects it and the user sees "Action Integration error".
 	url := relativePluginURL(h.PluginURL()) + "/api/v1/actions/buy"
 	attachment := &model.MessageAttachment{
-		Text: fmt.Sprintf("Buy one number with SKU `%s`? The setup and first monthly price are charged to the DIDWW balance.", params[0]),
+		Text: buyPrompt(params[0], h.offer(args.UserId, params[0])),
 		Actions: []*model.PostAction{
 			{
 				Id: "confirm", Type: model.PostActionTypeButton, Name: "Buy", Style: "danger",
@@ -567,6 +573,30 @@ func (h *Handler) buy(args *model.CommandArgs, params []string) (*model.CommandR
 		ResponseType: model.CommandResponseTypeEphemeral,
 		Attachments:  []*model.MessageAttachment{attachment},
 	}, nil
+}
+
+// offer returns what /didww coverage last showed userID about a SKU, or nil.
+func (h *Handler) offer(userID, skuID string) *kvstore.Offer {
+	offer, err := h.Store.GetOffer(userID, skuID)
+	if err != nil {
+		return nil
+	}
+	return offer
+}
+
+// buyPrompt asks for confirmation, with the area and prices when the admin looked the SKU up
+// with /didww coverage in the last hour.
+func buyPrompt(skuID string, offer *kvstore.Offer) string {
+	if offer == nil {
+		return fmt.Sprintf("Buy one number with SKU `%s`? The setup and first monthly price are charged to the DIDWW balance. "+
+			"To see the area and prices first, find the SKU with `/didww coverage`.", skuID)
+	}
+	channels := "no channels included"
+	if offer.ChannelsIncluded > 0 {
+		channels = fmt.Sprintf("%d channels included", offer.ChannelsIncluded)
+	}
+	return fmt.Sprintf("Buy one number in **%s** (prefix %s, %s)?\nSetup **%s** and the first month **%s**, in USD, are charged to the DIDWW balance.\nSKU `%s`",
+		cell(offer.AreaName), cell(offer.Prefix), channels, cell(offer.SetupPrice), cell(offer.MonthlyPrice), skuID)
 }
 
 // relativePluginURL strips the scheme, host and any Site URL subpath from the plugin's
@@ -612,6 +642,10 @@ func (h *Handler) ConfirmBuy(c *plugin.Context, userID, token, action string) st
 	ctx, cancel := context.WithTimeout(context.Background(), apiTimeout)
 	defer cancel()
 	order, err := api.BuySKU(ctx, pending.SKUID)
+	if errors.Is(err, didww.ErrOrderUnconfirmed) {
+		rec.AddMeta("reason", "unconfirmed")
+		return "DIDWW didn't answer in time: the order **may or may not** have been placed. Check Orders in the DIDWW portal, or `/didww numbers`, before buying again."
+	}
 	if err != nil {
 		return apiError("buy the number", err).Text
 	}

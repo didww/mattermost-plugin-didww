@@ -143,6 +143,70 @@ func TestHandleInbound(t *testing.T) {
 	})
 }
 
+func TestConversationSaveFailures(t *testing.T) {
+	t.Run("a half-saved conversation is repaired, so replies in its thread go out", func(t *testing.T) {
+		e := newEnv(t)
+		userID := e.users.Add("alice", false, false)
+		msg := Inbound{ID: "u1", From: remote, To: did, Text: "hi"}
+
+		e.store.FailSaveConversation = "root"
+		require.Error(t, e.svc.HandleInbound(msg))
+		e.store.FailSaveConversation = ""
+		require.NoError(t, e.svc.HandleInbound(msg), "DIDWW's retry")
+
+		require.Len(t, e.posts.Created, 2, "the retry reuses the thread")
+		rootID := e.posts.Created[0].Id
+		assert.Empty(t, e.posts.Deleted)
+		assert.Equal(t, rootID, e.posts.Created[1].RootId)
+
+		e.svc.HandlePosted(&model.Post{Id: model.NewId(), UserId: userID, ChannelId: e.channelID, RootId: rootID, Message: "hello"})
+		assert.Equal(t, []sentSMS{{did, remote, "hello"}}, e.sender.sent)
+	})
+
+	t.Run("a thread whose conversation wasn't saved is removed", func(t *testing.T) {
+		e := newEnv(t)
+		msg := Inbound{ID: "u1", From: remote, To: did, Text: "hi"}
+
+		e.store.FailSaveConversation = "all"
+		require.Error(t, e.svc.HandleInbound(msg))
+		require.Len(t, e.posts.Created, 1)
+		assert.Equal(t, []string{e.posts.Created[0].Id}, e.posts.Deleted)
+
+		e.store.FailSaveConversation = ""
+		require.NoError(t, e.svc.HandleInbound(msg), "DIDWW's retry")
+		require.Len(t, e.posts.Created, 3)
+		assert.Equal(t, e.posts.Created[1].Id, e.posts.Created[2].RootId)
+	})
+}
+
+func TestRepliesWithFiles(t *testing.T) {
+	t.Run("text is sent and the author told the files weren't", func(t *testing.T) {
+		e := newEnv(t)
+		userID := e.users.Add("alice", false, false)
+		rootID := startThread(t, e)
+
+		e.svc.HandlePosted(&model.Post{Id: model.NewId(), UserId: userID, ChannelId: e.channelID, RootId: rootID, Message: "see attached", FileIds: []string{model.NewId()}})
+
+		assert.Equal(t, []sentSMS{{did, remote, "see attached"}}, e.sender.sent)
+		assert.Len(t, e.posts.Reactions, 1)
+		require.Len(t, e.posts.Ephemerals, 1)
+		assert.Contains(t, e.posts.Ephemerals[0].Message, "attached files were not")
+	})
+
+	t.Run("a reply with only files isn't sent", func(t *testing.T) {
+		e := newEnv(t)
+		userID := e.users.Add("alice", false, false)
+		rootID := startThread(t, e)
+
+		e.svc.HandlePosted(&model.Post{Id: model.NewId(), UserId: userID, ChannelId: e.channelID, RootId: rootID, FileIds: []string{model.NewId()}})
+
+		assert.Empty(t, e.sender.sent)
+		assert.Empty(t, e.posts.Reactions)
+		require.Len(t, e.posts.Ephemerals, 1)
+		assert.Contains(t, e.posts.Ephemerals[0].Message, "Nothing was sent")
+	})
+}
+
 func startThread(t *testing.T, e *env) string {
 	t.Helper()
 	require.NoError(t, e.svc.HandleInbound(Inbound{ID: model.NewId(), From: remote, To: did, Text: "hi"}))

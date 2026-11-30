@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -55,7 +56,21 @@ func (f *fakeSMS) Start(_, _, _, _, text string) (*kvstore.Conversation, error) 
 
 type fakeAccount struct {
 	didww.AccountAPI
-	bought []string
+	bought   []string
+	buyErr   error
+	didsWith []string
+}
+
+func (f *fakeAccount) ListDIDs(_ context.Context, digits string, _ int) ([]didww.DID, bool, error) {
+	f.didsWith = append(f.didsWith, digits)
+	return []didww.DID{{Number: "12125551234"}}, digits == "", nil
+}
+
+func (f *fakeAccount) Coverage(context.Context, string, string, int) ([]didww.CoverageGroup, error) {
+	return []didww.CoverageGroup{{
+		AreaName: "New York", Prefix: "1212",
+		SKUs: []didww.SKU{{ID: skuID, SetupPrice: "1.00", MonthlyPrice: "2.50", ChannelsIncluded: 2}},
+	}}, nil
 }
 
 func (f *fakeAccount) Balance(context.Context) (*didww.Balance, error) {
@@ -63,6 +78,9 @@ func (f *fakeAccount) Balance(context.Context) (*didww.Balance, error) {
 }
 
 func (f *fakeAccount) BuySKU(_ context.Context, sku string) (*didww.Order, error) {
+	if f.buyErr != nil {
+		return nil, f.buyErr
+	}
 	f.bought = append(f.bought, sku)
 	return &didww.Order{ID: "o1", Reference: "REF-1", Status: "completed", Amount: "1.00"}, nil
 }
@@ -196,7 +214,63 @@ func startBuy(t *testing.T, e *env) string {
 	return resp.Attachments[0].Actions[0].Integration.Context["token"].(string)
 }
 
+func TestNumbers(t *testing.T) {
+	e := newEnv(t)
+	all := e.run(t, e.admin, "/didww numbers")
+	assert.Contains(t, all, "+12125551234")
+	assert.Contains(t, all, "There may be more")
+	filtered := e.run(t, e.admin, "/didww numbers +1 (212)")
+	assert.Contains(t, filtered, "+12125551234")
+	assert.NotContains(t, filtered, "There may be more")
+	assert.Equal(t, []string{"", "1212"}, e.account.didsWith)
+	assert.Contains(t, e.run(t, e.admin, "/didww numbers abc"), "Filter by digits")
+}
+
+func buyPromptText(t *testing.T, e *env, userID string) string {
+	t.Helper()
+	resp, err := e.h.Handle(&plugin.Context{}, &model.CommandArgs{UserId: userID, ChannelId: e.channel.Id, Command: "/didww buy " + skuID})
+	require.NoError(t, err)
+	require.Len(t, resp.Attachments, 1)
+	return resp.Attachments[0].Text
+}
+
+func TestBuyPrompt(t *testing.T) {
+	t.Run("shows the area and prices of a SKU found with coverage", func(t *testing.T) {
+		e := newEnv(t)
+		assert.Contains(t, e.run(t, e.admin, "/didww coverage US New York"), skuID)
+
+		prompt := buyPromptText(t, e, e.admin)
+		for _, want := range []string{"New York", "1212", "2 channels included", "1.00", "2.50", skuID} {
+			assert.Contains(t, prompt, want)
+		}
+	})
+
+	t.Run("says where to find the price of a SKU it wasn't shown", func(t *testing.T) {
+		e := newEnv(t)
+		prompt := buyPromptText(t, e, e.admin)
+		assert.Contains(t, prompt, skuID)
+		assert.Contains(t, prompt, "/didww coverage")
+	})
+
+	t.Run("doesn't use what another admin looked up", func(t *testing.T) {
+		e := newEnv(t)
+		other := e.users.Add("root", false, true)
+		e.run(t, other, "/didww coverage US New York")
+		assert.NotContains(t, buyPromptText(t, e, e.admin), "New York")
+	})
+}
+
 func TestBuy(t *testing.T) {
+	t.Run("an order DIDWW didn't confirm isn't reported as failed", func(t *testing.T) {
+		e := newEnv(t)
+		token := startBuy(t, e)
+		e.account.buyErr = fmt.Errorf("%w: timeout", didww.ErrOrderUnconfirmed)
+
+		reply := e.h.ConfirmBuy(&plugin.Context{}, e.admin, token, "confirm")
+		assert.Contains(t, reply, "may or may not")
+		assert.Contains(t, reply, "before buying again")
+	})
+
 	t.Run("rejects malformed SKUs", func(t *testing.T) {
 		e := newEnv(t)
 		assert.Contains(t, e.run(t, e.admin, "/didww buy not-a-sku"), "Usage")

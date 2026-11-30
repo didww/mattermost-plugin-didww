@@ -85,11 +85,6 @@ func (s *Service) handleCallEvent(ev Event) error {
 	if ev.ID == "" || len(ev.ID) > 256 {
 		return nil
 	}
-	did, channelID, err := s.channelFor(ev.Attributes.DIDNumber)
-	if err != nil || channelID == "" {
-		return err
-	}
-
 	s.lock.Lock()
 	defer s.lock.Unlock()
 
@@ -98,6 +93,12 @@ func (s *Service) handleCallEvent(ev Event) error {
 		return err
 	}
 	if call == nil {
+		// A call that is already posted keeps its channel, so unmapping the number while it
+		// lasts doesn't leave the post saying "ringing" or "in progress" for good.
+		did, channelID, chErr := s.channelFor(ev.Attributes.DIDNumber)
+		if chErr != nil || channelID == "" {
+			return chErr
+		}
 		call = &kvstore.Call{ChannelID: channelID, DID: did}
 	}
 	if caller := didww.NormalizeNumber(ev.Attributes.SrcNumber); caller != "" {

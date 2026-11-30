@@ -35,6 +35,7 @@ var ErrSentNotRecorded = errors.New("SMS sent but not recorded")
 type Posts interface {
 	CreatePost(post *model.Post) error
 	GetPost(postID string) (*model.Post, error)
+	DeletePost(postID string) error
 	AddReaction(reaction *model.Reaction) error
 	SendEphemeralPost(userID string, post *model.Post)
 }
@@ -177,6 +178,9 @@ func (s *Service) ensureConversation(did, remote, channelID string) (*kvstore.Co
 	}
 	if conv != nil && conv.ChannelID == channelID {
 		if root, getErr := s.posts.GetPost(conv.RootID); getErr == nil && root.DeleteAt == 0 {
+			if err := s.repairRootRecord(conv); err != nil {
+				return nil, err
+			}
 			return conv, nil
 		}
 	}
@@ -199,10 +203,33 @@ func (s *Service) ensureConversation(did, remote, channelID string) (*kvstore.Co
 
 	conv = &kvstore.Conversation{DID: did, Remote: remote, ChannelID: channelID, RootID: root.Id}
 	if err := s.store.SaveConversation(conv); err != nil {
+		// Unless the conversation now points at the new thread, the next message would
+		// start another one and leave this one behind, empty.
+		if saved, getErr := s.store.GetConversation(did, remote); getErr != nil || saved == nil || saved.RootID != root.Id {
+			if delErr := s.posts.DeletePost(root.Id); delErr != nil {
+				return nil, errors.Join(err, delErr)
+			}
+		}
 		return nil, err
 	}
 	s.cacheRoot(root.Id, conv)
 	return conv, nil
+}
+
+// repairRootRecord saves the conversation again if the record that finds it by thread root
+// is missing, which happens when saving failed halfway. Without that record, replies in the
+// thread aren't recognized and never go out. The lookup is cached, so a healthy conversation
+// costs one read per node.
+func (s *Service) repairRootRecord(conv *kvstore.Conversation) error {
+	byRoot, err := s.conversationByRoot(conv.RootID)
+	if err != nil || byRoot != nil {
+		return err
+	}
+	if err := s.store.SaveConversation(conv); err != nil {
+		return err
+	}
+	s.cacheRoot(conv.RootID, conv)
+	return nil
 }
 
 // conversationByRoot returns the conversation whose thread starts at rootID, or nil if
@@ -240,7 +267,7 @@ func (s *Service) cacheRoot(rootID string, conv *kvstore.Conversation) {
 // called from MessageHasBeenPosted for every post, so it returns early for everything else.
 // Other posts in a channel with a mapped number get a private hint that they weren't sent.
 func (s *Service) HandlePosted(post *model.Post) {
-	if post.UserId == s.botID() || post.IsSystemMessage() || post.Message == "" {
+	if post.UserId == s.botID() || post.IsSystemMessage() || (post.Message == "" && len(post.FileIds) == 0) {
 		return
 	}
 
@@ -276,12 +303,20 @@ func (s *Service) HandlePosted(post *model.Post) {
 		return
 	}
 
+	if post.Message == "" {
+		s.notify(post, "Nothing was sent by SMS: an SMS can't carry files. Add text to answer by SMS.")
+		return
+	}
+
 	if err := s.send(conv.DID, conv.Remote, post.Message); err != nil {
 		s.notifySendError(post, err)
 		return
 	}
 	if err := s.posts.AddReaction(&model.Reaction{UserId: s.botID(), PostId: post.Id, EmojiName: "white_check_mark"}); err != nil {
 		s.log.Warn("Failed to mark SMS reply as sent", "err", err.Error())
+	}
+	if len(post.FileIds) > 0 {
+		s.notify(post, "The text was sent by SMS, but the attached files were not: an SMS can't carry files.")
 	}
 }
 
