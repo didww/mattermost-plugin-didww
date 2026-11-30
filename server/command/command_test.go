@@ -166,6 +166,14 @@ func TestSMS(t *testing.T) {
 	e.sms.err = didww.ErrNotConfigured
 	assert.Contains(t, e.run(t, e.user, "/didww sms 12125551234 15551234567 Hi"), "isn't configured")
 
+	e.sms.err = didww.ErrInvalidEndpoint
+	assert.Equal(t, sms.InvalidEndpointMessage, e.run(t, e.user, "/didww sms 12125551234 15551234567 Hi"))
+
+	e.sms.err = sms.ErrSentNotRecorded
+	reply := e.run(t, e.user, "/didww sms 12125551234 15551234567 Hi")
+	assert.Contains(t, reply, "was sent")
+	assert.Contains(t, reply, "Don't send it again")
+
 	assert.Contains(t, e.run(t, e.user, "/didww sms 12125551234"), "Usage")
 }
 

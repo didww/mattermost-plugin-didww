@@ -27,6 +27,10 @@ var ErrNotAllowed = errors.New("number is not mapped to this channel")
 // ErrInvalid means a number or the message text is malformed.
 var ErrInvalid = errors.New("invalid number or message")
 
+// ErrSentNotRecorded means the SMS went out but couldn't be recorded in its conversation
+// thread. Sending it again would give the recipient the message twice.
+var ErrSentNotRecorded = errors.New("SMS sent but not recorded")
+
 // Posts is the part of pluginapi.PostService the service uses.
 type Posts interface {
 	CreatePost(post *model.Post) error
@@ -104,7 +108,8 @@ func NewService(posts Posts, users Users, store kvstore.KVStore, log Logger, sen
 // redelivered.
 func (s *Service) HandleInbound(msg Inbound) error {
 	did := didww.NormalizeNumber(msg.To)
-	remote := didww.NormalizeNumber(msg.From)
+	// The sender can be a name, such as a bank's, instead of a number.
+	remote := didww.NormalizeSender(msg.From)
 	if !didww.IsValidNumber(did) || remote == "" || len(remote) > 32 {
 		return ErrInvalid
 	}
@@ -176,11 +181,15 @@ func (s *Service) ensureConversation(did, remote, channelID string) (*kvstore.Co
 		}
 	}
 
+	hint := "Reply in this thread to answer by SMS."
+	if didww.IsSenderID(remote) {
+		hint = "The sender uses a name instead of a phone number, so replies can't be sent by SMS."
+	}
 	root := &model.Post{
 		UserId:    s.botID(),
 		ChannelId: channelID,
-		Message: fmt.Sprintf("#### :iphone: SMS conversation with %s\nOn DIDWW number **%s**. Reply in this thread to answer by SMS.",
-			didww.FormatNumber(remote), didww.FormatNumber(did)),
+		Message: fmt.Sprintf("#### :iphone: SMS conversation with %s\nOn DIDWW number **%s**. %s",
+			didww.FormatNumber(remote), didww.FormatNumber(did), hint),
 	}
 	root.AddProp("didww_sms_did", did)
 	root.AddProp("didww_sms_remote", remote)
@@ -256,6 +265,11 @@ func (s *Service) HandlePosted(post *model.Post) {
 		return
 	}
 
+	if didww.IsSenderID(conv.Remote) {
+		s.notify(post, "This sender uses a name instead of a phone number, so the reply was not sent by SMS.")
+		return
+	}
+
 	mappedChannel, err := s.store.GetChannelForNumber(conv.DID)
 	if err != nil || mappedChannel != post.ChannelId {
 		s.notify(post, "This number is no longer mapped to this channel, so the reply was not sent by SMS.")
@@ -323,7 +337,8 @@ func (s *Service) numbersInChannel(channelID string) ([]string, error) {
 }
 
 // Start sends a first SMS from did to remote on behalf of userID and records it in a
-// conversation thread in channelID. did must be mapped to channelID.
+// conversation thread in channelID. did must be mapped to channelID. Once the SMS is out,
+// any failure is an ErrSentNotRecorded, so the caller doesn't invite the user to send again.
 func (s *Service) Start(userID, channelID, did, remote, text string) (*kvstore.Conversation, error) {
 	did = didww.NormalizeNumber(did)
 	remote = didww.NormalizeNumber(remote)
@@ -343,6 +358,16 @@ func (s *Service) Start(userID, channelID, did, remote, text string) (*kvstore.C
 		return nil, err
 	}
 
+	conv, err := s.recordSent(userID, channelID, did, remote, text)
+	if err != nil {
+		s.log.Error("Sent an SMS but failed to record it in its conversation thread", "err", err.Error())
+		return nil, fmt.Errorf("%w: %w", ErrSentNotRecorded, err)
+	}
+	return conv, nil
+}
+
+// recordSent posts an SMS that Start has sent into its conversation thread.
+func (s *Service) recordSent(userID, channelID, did, remote, text string) (*kvstore.Conversation, error) {
 	conv, err := s.ensureConversation(did, remote, channelID)
 	if err != nil {
 		return nil, err
@@ -385,6 +410,9 @@ func (s *Service) notifySendError(post *model.Post, err error) {
 	switch {
 	case errors.Is(err, didww.ErrNotConfigured):
 		s.notify(post, "SMS sending isn't configured. Ask a system admin to set the SMS OUT credentials in the DIDWW plugin settings.")
+	case errors.Is(err, didww.ErrInvalidEndpoint):
+		s.log.Warn("SMS OUT endpoint setting is invalid", "err", err.Error())
+		s.notify(post, InvalidEndpointMessage)
 	case errors.Is(err, ErrInvalid):
 		s.notify(post, fmt.Sprintf("The reply was not sent: SMS replies are limited to %d characters.", didww.MaxSMSLength))
 	case errors.Is(err, didww.ErrRejected):
@@ -401,6 +429,9 @@ func (s *Service) notifySendError(post *model.Post, err error) {
 
 // UnconfirmedMessage warns that resending may give the recipient the SMS twice.
 const UnconfirmedMessage = "DIDWW didn't confirm the SMS: it may or may not have been sent. Check with the recipient before sending it again, or they may get it twice."
+
+// InvalidEndpointMessage tells a user that the SMS wasn't sent because of a plugin setting.
+const InvalidEndpointMessage = "The SMS was not sent: the SMS OUT endpoint in the DIDWW plugin settings is invalid. Ask a system admin to correct it."
 
 func (s *Service) notify(post *model.Post, message string) {
 	s.posts.SendEphemeralPost(post.UserId, &model.Post{

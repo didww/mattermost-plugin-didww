@@ -122,6 +122,24 @@ func TestHandleInbound(t *testing.T) {
 	t.Run("rejects invalid numbers", func(t *testing.T) {
 		e := newEnv(t)
 		assert.ErrorIs(t, e.svc.HandleInbound(Inbound{From: remote, To: "abc", Text: "x"}), ErrInvalid)
+		assert.ErrorIs(t, e.svc.HandleInbound(Inbound{From: "***", To: did, Text: "x"}), ErrInvalid)
+	})
+
+	t.Run("posts SMS from a sender name in a thread of its own", func(t *testing.T) {
+		e := newEnv(t)
+		require.NoError(t, e.svc.HandleInbound(Inbound{ID: "u1", From: "Google", To: did, Text: "Your code is 123456"}))
+		require.NoError(t, e.svc.HandleInbound(Inbound{ID: "u2", From: "Google", To: did, Text: "Your code is 654321"}))
+		require.NoError(t, e.svc.HandleInbound(Inbound{ID: "u3", From: "AMZN2", To: did, Text: "Delivered"}))
+
+		require.Len(t, e.posts.Created, 5)
+		google, amazon := e.posts.Created[0], e.posts.Created[3]
+		assert.Contains(t, google.Message, "SMS conversation with Google")
+		assert.Contains(t, google.Message, "replies can't be sent")
+		assert.Equal(t, google.Id, e.posts.Created[1].RootId)
+		assert.Equal(t, google.Id, e.posts.Created[2].RootId)
+		assert.Contains(t, e.posts.Created[1].Message, "**Google:** Your code is 123456")
+		assert.Contains(t, amazon.Message, "SMS conversation with AMZN2")
+		assert.Equal(t, amazon.Id, e.posts.Created[4].RootId)
 	})
 }
 
@@ -243,7 +261,62 @@ func TestHandlePosted(t *testing.T) {
 	})
 }
 
+func TestReplyToSenderName(t *testing.T) {
+	e := newEnv(t)
+	userID := e.users.Add("alice", false, false)
+	require.NoError(t, e.svc.HandleInbound(Inbound{ID: "u1", From: "Google", To: did, Text: "Your code is 123456"}))
+	rootID := e.posts.Created[0].Id
+
+	e.svc.HandlePosted(&model.Post{Id: model.NewId(), UserId: userID, ChannelId: e.channelID, RootId: rootID, Message: "thanks"})
+
+	assert.Empty(t, e.sender.sent)
+	assert.Empty(t, e.posts.Reactions)
+	require.Len(t, e.posts.Ephemerals, 1)
+	assert.Contains(t, e.posts.Ephemerals[0].Message, "not sent by SMS")
+}
+
+func TestInvalidEndpointIsExplained(t *testing.T) {
+	e := newEnv(t)
+	userID := e.users.Add("alice", false, false)
+	rootID := startThread(t, e)
+	e.svc.sender = func() (didww.SMSSender, error) {
+		return nil, fmt.Errorf("%w: it must be https", didww.ErrInvalidEndpoint)
+	}
+
+	e.svc.HandlePosted(&model.Post{Id: model.NewId(), UserId: userID, ChannelId: e.channelID, RootId: rootID, Message: "x"})
+
+	require.Len(t, e.posts.Ephemerals, 1)
+	assert.Equal(t, InvalidEndpointMessage, e.posts.Ephemerals[0].Message)
+}
+
 func TestStart(t *testing.T) {
+	t.Run("reports an SMS that was sent but couldn't be recorded", func(t *testing.T) {
+		e := newEnv(t)
+		userID := e.users.Add("alice", false, false)
+		e.posts.FailCreate = true
+
+		_, err := e.svc.Start(userID, e.channelID, did, remote, "Hello")
+		require.ErrorIs(t, err, ErrSentNotRecorded)
+		assert.Equal(t, []sentSMS{{did, remote, "Hello"}}, e.sender.sent)
+	})
+
+	t.Run("doesn't report a failed send as sent", func(t *testing.T) {
+		e := newEnv(t)
+		e.sender.err = didww.ErrRejected
+
+		_, err := e.svc.Start(e.users.Add("alice", false, false), e.channelID, did, remote, "Hello")
+		require.ErrorIs(t, err, didww.ErrRejected)
+		assert.NotErrorIs(t, err, ErrSentNotRecorded)
+		assert.Empty(t, e.posts.Created)
+	})
+
+	t.Run("can't text a sender name", func(t *testing.T) {
+		e := newEnv(t)
+		_, err := e.svc.Start(model.NewId(), e.channelID, did, "Google", "Hello")
+		assert.ErrorIs(t, err, ErrInvalid)
+		assert.Empty(t, e.sender.sent)
+	})
+
 	t.Run("sends and records the message in a thread", func(t *testing.T) {
 		e := newEnv(t)
 		userID := e.users.Add("alice", false, false)
