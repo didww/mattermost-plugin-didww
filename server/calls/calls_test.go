@@ -64,6 +64,18 @@ func TestCallLifecycle(t *testing.T) {
 		assert.Contains(t, posts.ByID[posts.Created[0].Id].Message, "Missed call")
 	})
 
+	t.Run("a call ends in its post even if the number is unmapped meanwhile", func(t *testing.T) {
+		svc, posts, _ := newService(t)
+		require.NoError(t, svc.Handle(event(TypeStart, "c1", Attributes{SrcNumber: "111"})))
+		for number := range svc.store.(*kvstoretest.Mem).Mappings {
+			require.NoError(t, svc.store.DeleteChannelForNumber(number))
+		}
+		require.NoError(t, svc.Handle(event(TypeEnd, "c1", Attributes{})))
+
+		require.Len(t, posts.Created, 1)
+		assert.Contains(t, posts.ByID[posts.Created[0].Id].Message, "Missed call")
+	})
+
 	t.Run("unmapped numbers and outbound events are ignored", func(t *testing.T) {
 		svc, posts, _ := newService(t)
 		require.NoError(t, svc.Handle(event(TypeStart, "c1", Attributes{DIDNumber: "999999999"})))

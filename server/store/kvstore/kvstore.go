@@ -42,6 +42,16 @@ type PendingBuy struct {
 	SKUID  string `json:"sku_id"`
 }
 
+// Offer is what an admin was shown about a SKU by /didww coverage, kept so that /didww buy
+// can say what is being bought and for how much.
+type Offer struct {
+	AreaName         string `json:"area_name"`
+	Prefix           string `json:"prefix"`
+	SetupPrice       string `json:"setup_price"`
+	MonthlyPrice     string `json:"monthly_price"`
+	ChannelsIncluded int    `json:"channels_included"`
+}
+
 // KVStore is the plugin's persistent state.
 type KVStore interface {
 	// GetChannelForNumber returns the channel a DID is mapped to, or "".
@@ -67,6 +77,11 @@ type KVStore interface {
 	GetCall(callID string) (*Call, error)
 	SaveCall(callID string, call *Call) error
 
+	// SaveOffers replaces the SKUs userID was last shown, keyed by SKU ID. They expire after an hour.
+	SaveOffers(userID string, offers map[string]Offer) error
+	// GetOffer returns a SKU userID was shown, or nil.
+	GetOffer(userID, skuID string) (*Offer, error)
+
 	SavePendingBuy(token string, buy *PendingBuy) error
 	// TakePendingBuy returns and deletes a pending purchase, or nil if it expired or was
 	// already taken. Only one caller can take a given token.
@@ -88,10 +103,12 @@ const (
 	smsPrefix       = "sms_"
 	callPrefix      = "call_"
 	buyPrefix       = "buy_"
+	offersPrefix    = "offers_"
 
 	smsSeenTTL    = 2 * time.Hour
 	callTTL       = 24 * time.Hour
 	pendingBuyTTL = 15 * time.Minute
+	offersTTL     = time.Hour
 	// listPageSize is the page size when scanning all keys, which only the migration does.
 	listPageSize = 1000
 )
@@ -283,6 +300,22 @@ func (kv Client) GetCall(callID string) (*Call, error) {
 func (kv Client) SaveCall(callID string, call *Call) error {
 	_, err := kv.client.KV.Set(callPrefix+hashed(callID), call, pluginapi.SetExpiry(callTTL))
 	return errors.Wrap(err, "failed to save call")
+}
+
+func (kv Client) SaveOffers(userID string, offers map[string]Offer) error {
+	_, err := kv.client.KV.Set(offersPrefix+userID, offers, pluginapi.SetExpiry(offersTTL))
+	return errors.Wrap(err, "failed to save offers")
+}
+
+func (kv Client) GetOffer(userID, skuID string) (*Offer, error) {
+	var offers map[string]Offer
+	if err := kv.client.KV.Get(offersPrefix+userID, &offers); err != nil {
+		return nil, errors.Wrap(err, "failed to get offers")
+	}
+	if offer, ok := offers[skuID]; ok {
+		return &offer, nil
+	}
+	return nil, nil
 }
 
 func (kv Client) SavePendingBuy(token string, buy *PendingBuy) error {

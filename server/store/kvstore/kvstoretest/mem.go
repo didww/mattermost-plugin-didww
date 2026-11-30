@@ -19,8 +19,12 @@ type Mem struct {
 	SeenSMS  map[string]bool
 	Calls    map[string]*kvstore.Call
 	Buys     map[string]*kvstore.PendingBuy
+	Offers   map[string]map[string]kvstore.Offer
 	// FailSaveCall makes SaveCall fail.
 	FailSaveCall bool
+	// FailSaveConversation makes SaveConversation fail: "all" before anything is saved,
+	// "root" after the record by number is saved but before the record by thread root is.
+	FailSaveConversation string
 
 	locksMu sync.Mutex
 	locks   map[string]chan struct{}
@@ -36,6 +40,7 @@ func New() *Mem {
 		SeenSMS:  map[string]bool{},
 		Calls:    map[string]*kvstore.Call{},
 		Buys:     map[string]*kvstore.PendingBuy{},
+		Offers:   map[string]map[string]kvstore.Offer{},
 	}
 }
 
@@ -82,7 +87,13 @@ func (m *Mem) GetConversationByRoot(rootID string) (*kvstore.Conversation, error
 func (m *Mem) SaveConversation(conv *kvstore.Conversation) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.FailSaveConversation == "all" {
+		return errors.New("save failed")
+	}
 	m.Convs[conv.DID+"_"+conv.Remote] = copyConv(conv)
+	if m.FailSaveConversation == "root" {
+		return errors.New("save failed")
+	}
 	m.Roots[conv.RootID] = copyConv(conv)
 	return nil
 }
@@ -131,6 +142,22 @@ func (m *Mem) SaveCall(callID string, call *kvstore.Call) error {
 	cp := *call
 	m.Calls[callID] = &cp
 	return nil
+}
+
+func (m *Mem) SaveOffers(userID string, offers map[string]kvstore.Offer) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Offers[userID] = maps.Clone(offers)
+	return nil
+}
+
+func (m *Mem) GetOffer(userID, skuID string) (*kvstore.Offer, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if offer, ok := m.Offers[userID][skuID]; ok {
+		return &offer, nil
+	}
+	return nil, nil
 }
 
 func (m *Mem) SavePendingBuy(token string, buy *kvstore.PendingBuy) error {
