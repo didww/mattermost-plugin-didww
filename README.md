@@ -10,6 +10,8 @@ Mattermost has no SIP stack, so calls aren't answered in Mattermost; the plugin 
 
 ## Install
 
+Download the bundle from the [releases page](https://github.com/didww/mattermost-plugin-didww/releases), or build it:
+
 ```bash
 make dist   # builds dist/com.didww.mattermost-plugin-didww-<version>.tar.gz
 ```

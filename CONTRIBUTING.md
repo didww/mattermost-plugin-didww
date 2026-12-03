@@ -31,6 +31,13 @@ SMS and call tests need a DIDWW account. Messages you send are real and are bill
 
 Never put real API keys, trunk passwords, webhook secrets, phone numbers or message text in issues, pull requests, tests or logs.
 
+## Releasing
+
+1. In a pull request, set the version in `plugin.json` and give its `CHANGELOG.md` section a date: `## 0.1.0 (2026-12-01)`.
+2. Once that's merged, run `make patch`, `make minor` or `make major` on an up-to-date `master`. It works out the next version, asks for confirmation, and pushes a signed `vX.Y.Z` tag, so git needs a signing key. `DRY_RUN=1` only prints the version. The `-rc` variants tag a release candidate.
+3. The tag starts the `release` workflow. It checks the tag against `plugin.json` and the changelog, builds the bundle, and drafts a GitHub release with the bundle, its SHA-256 checksum and the changelog section as notes.
+4. Look the draft over and publish it.
+
 ## License
 
 By contributing you agree that your work is released under the [Apache License 2.0](LICENSE).
