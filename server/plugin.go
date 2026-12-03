@@ -11,7 +11,6 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/didww/mattermost-plugin-didww/server/api"
-	"github.com/didww/mattermost-plugin-didww/server/calls"
 	"github.com/didww/mattermost-plugin-didww/server/command"
 	"github.com/didww/mattermost-plugin-didww/server/didww"
 	"github.com/didww/mattermost-plugin-didww/server/sms"
@@ -25,11 +24,10 @@ type Plugin struct {
 	client  *pluginapi.Client
 	kvstore kvstore.KVStore
 
-	// botUserID is the "didww" bot that posts SMS and call notifications.
+	// botUserID is the "didww" bot that posts SMS conversations.
 	botUserID string
 
 	sms         *sms.Service
-	calls       *calls.Service
 	commands    *command.Handler
 	httpHandler *api.Handler
 
@@ -49,7 +47,7 @@ func (p *Plugin) OnActivate() error {
 	botUserID, err := p.client.Bot.EnsureBot(&model.Bot{
 		Username:    "didww",
 		DisplayName: "DIDWW",
-		Description: "Posts SMS conversations and call notifications from DIDWW.",
+		Description: "Posts SMS conversations from DIDWW.",
 	}, pluginapi.ProfileImagePath("assets/profile.png"))
 	if err != nil {
 		return errors.Wrap(err, "failed to ensure the didww bot")
@@ -58,7 +56,6 @@ func (p *Plugin) OnActivate() error {
 	botID := func() string { return p.botUserID }
 
 	p.sms = sms.NewService(&p.client.Post, &p.client.User, p.kvstore, &p.client.Log, p.smsSender, botID)
-	p.calls = calls.NewService(&p.client.Post, p.kvstore, botID)
 	p.commands = command.NewHandler(command.Deps{
 		Users:     &p.client.User,
 		Channels:  &p.client.Channel,
@@ -68,7 +65,7 @@ func (p *Plugin) OnActivate() error {
 		Account:   p.accountAPI,
 		PluginURL: p.pluginURL,
 	})
-	p.httpHandler = api.NewHandler(p.API, p.sms, p.calls, p.commands, func() string { return p.getConfiguration().WebhookSecret })
+	p.httpHandler = api.NewHandler(p.API, p.sms, p.commands, func() string { return p.getConfiguration().WebhookSecret })
 
 	if err := p.client.SlashCommand.Register(command.Definition()); err != nil {
 		return errors.Wrapf(err, "failed to register /%s", command.Trigger)

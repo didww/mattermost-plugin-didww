@@ -20,7 +20,6 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
-	"github.com/didww/mattermost-plugin-didww/server/calls"
 	"github.com/didww/mattermost-plugin-didww/server/sms"
 )
 
@@ -44,16 +43,6 @@ func (f *fakeSMS) HandleInbound(msg sms.Inbound) error {
 	return f.err
 }
 
-type fakeCalls struct {
-	got []calls.Event
-	err error
-}
-
-func (f *fakeCalls) Handle(ev calls.Event) error {
-	f.got = append(f.got, ev)
-	return f.err
-}
-
 type fakeBuys struct {
 	userID, token, action string
 }
@@ -67,15 +56,14 @@ type testEnv struct {
 	api     *plugintest.API
 	handler *Handler
 	sms     *fakeSMS
-	calls   *fakeCalls
 	buys    *fakeBuys
 	secret  string
 }
 
 func newEnv(t *testing.T) *testEnv {
 	t.Helper()
-	e := &testEnv{api: &plugintest.API{}, sms: &fakeSMS{}, calls: &fakeCalls{}, buys: &fakeBuys{}, secret: secret}
-	e.handler = NewHandler(quietAPI{e.api}, e.sms, e.calls, e.buys, func() string { return e.secret })
+	e := &testEnv{api: &plugintest.API{}, sms: &fakeSMS{}, buys: &fakeBuys{}, secret: secret}
+	e.handler = NewHandler(quietAPI{e.api}, e.sms, e.buys, func() string { return e.secret })
 	t.Cleanup(func() { e.api.AssertExpectations(t) })
 	return e
 }
@@ -97,7 +85,7 @@ func webhook(method, path, contentType string, body []byte) *http.Request {
 
 func TestWebhookAuth(t *testing.T) {
 	body := []byte(`{"SMS_SRC_ADDR":"1","SMS_DST_ADDR":"2","SMS_TEXT":"x"}`)
-	for _, path := range []string{"/webhook/sms", "/webhook/call-events", "/webhook/cdr"} {
+	for _, path := range []string{"/webhook/sms"} {
 		t.Run(path, func(t *testing.T) {
 			e := newEnv(t)
 
@@ -115,7 +103,6 @@ func TestWebhookAuth(t *testing.T) {
 			assert.Equal(t, http.StatusUnauthorized, e.do(r).Code, "unset secret")
 
 			assert.Empty(t, e.sms.got)
-			assert.Empty(t, e.calls.got)
 		})
 	}
 }
@@ -131,7 +118,7 @@ func (w *warnRecorder) LogWarn(msg string, _ ...any) { w.warns = append(w.warns,
 func TestRejectedWebhooksAreLogged(t *testing.T) {
 	newHandler := func(secret string, smsErr error) (*Handler, *warnRecorder) {
 		rec := &warnRecorder{quietAPI: quietAPI{&plugintest.API{}}}
-		return NewHandler(rec, &fakeSMS{err: smsErr}, &fakeCalls{}, &fakeBuys{}, func() string { return secret }), rec
+		return NewHandler(rec, &fakeSMS{err: smsErr}, &fakeBuys{}, func() string { return secret }), rec
 	}
 	do := func(h *Handler, r *http.Request) int {
 		w := httptest.NewRecorder()
@@ -171,12 +158,6 @@ func TestRejectedWebhooksAreLogged(t *testing.T) {
 	t.Run("invalid number", func(t *testing.T) {
 		h, rec := newHandler(secret, sms.ErrInvalid)
 		require.Equal(t, http.StatusBadRequest, do(h, webhook(http.MethodPost, "/webhook/sms", "application/json", valid)))
-		require.Len(t, rec.warns, 1)
-	})
-
-	t.Run("malformed call events", func(t *testing.T) {
-		h, rec := newHandler(secret, nil)
-		require.Equal(t, http.StatusBadRequest, do(h, webhook(http.MethodPost, "/webhook/call-events", "application/json", []byte("nope"))))
 		require.Len(t, rec.warns, 1)
 	})
 
@@ -275,46 +256,30 @@ func gzipped(t *testing.T, s string) []byte {
 	return b.Bytes()
 }
 
-func TestCallEventsWebhook(t *testing.T) {
-	start := `{"type":"incoming-call-start-event","id":"10-AB","attributes":{"time_start":"2020-03-05T11:05:33.879559+00:00","did_number":"123456789123","src_number":"111111222222"}}`
+func TestCallWebhooksAreGone(t *testing.T) {
+	e := newEnv(t)
+	for _, path := range []string{"/webhook/call-events", "/webhook/cdr"} {
+		assert.Equal(t, http.StatusNotFound, e.do(webhook(http.MethodPost, path, "application/json", []byte(`{}`))).Code, path)
+	}
+}
 
-	t.Run("plain", func(t *testing.T) {
-		e := newEnv(t)
-		resp := e.do(webhook(http.MethodPost, "/webhook/call-events", "application/vnd.api+json", []byte(start)))
-		require.Equal(t, http.StatusNoContent, resp.Code)
-		require.Len(t, e.calls.got, 1)
-		assert.Equal(t, calls.TypeStart, e.calls.got[0].Type)
-		assert.Equal(t, "123456789123", e.calls.got[0].Attributes.DIDNumber)
-	})
+func TestGzipWebhookBody(t *testing.T) {
+	body := `{"SMS_SRC_ADDR":"1","SMS_DST_ADDR":"2","SMS_TEXT":"x"}`
 
-	t.Run("gzip CDR batch", func(t *testing.T) {
+	t.Run("gzip body is decompressed", func(t *testing.T) {
 		e := newEnv(t)
-		batch := `{"type":"inbound-cdr","id":"a","attributes":{"did_number":"1","is_last_cdr":true,"time_connect":null}}
-{"type":"inbound-cdr","id":"b","attributes":{"did_number":"2","is_last_cdr":true,"time_connect":"2025-02-14T14:36:58"}}
-`
-		r := webhook(http.MethodPost, "/webhook/cdr", "text/plain", gzipped(t, batch))
+		r := webhook(http.MethodPost, "/webhook/sms", "application/json", gzipped(t, body))
 		r.Header.Set("Content-Encoding", "gzip")
-		resp := e.do(r)
-		require.Equal(t, http.StatusNoContent, resp.Code, resp.Body.String())
-		require.Len(t, e.calls.got, 2)
-		assert.Nil(t, e.calls.got[0].Attributes.TimeConnect)
-		require.NotNil(t, e.calls.got[1].Attributes.TimeConnect)
+		require.Equal(t, http.StatusNoContent, e.do(r).Code)
+		require.Len(t, e.sms.got, 1)
 	})
 
-	t.Run("malformed", func(t *testing.T) {
+	t.Run("body that isn't gzip is rejected", func(t *testing.T) {
 		e := newEnv(t)
-		for _, body := range []string{"", "not json", `{"type":`} {
-			assert.Equal(t, http.StatusBadRequest, e.do(webhook(http.MethodPost, "/webhook/call-events", "application/json", []byte(body))).Code, body)
-		}
-		r := webhook(http.MethodPost, "/webhook/cdr", "text/plain", []byte("not gzip"))
+		r := webhook(http.MethodPost, "/webhook/sms", "application/json", []byte(body))
 		r.Header.Set("Content-Encoding", "gzip")
 		assert.Equal(t, http.StatusBadRequest, e.do(r).Code)
-	})
-
-	t.Run("processing failure asks DIDWW to retry", func(t *testing.T) {
-		e := newEnv(t)
-		e.calls.err = errors.New("db down")
-		assert.Equal(t, http.StatusInternalServerError, e.do(webhook(http.MethodPost, "/webhook/call-events", "application/json", []byte(start))).Code)
+		assert.Empty(t, e.sms.got)
 	})
 }
 
