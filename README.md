@@ -3,10 +3,9 @@
 Connects Mattermost to a [DIDWW](https://www.didww.com) account:
 
 - **Two-way SMS.** Inbound SMS to a DIDWW number appear as a thread in the channel the number is mapped to. Replies in that thread are sent back by SMS (a ✅ reaction confirms delivery to DIDWW). `/didww sms` starts a new conversation. Other posts in that channel stay in Mattermost, and their author gets a private note saying so.
-- **Call notifications.** Inbound calls to a mapped number post one message that updates as the call rings, connects and ends, or shows a missed call.
 - **Account management.** `/didww` shows the balance and numbers, searches coverage, buys numbers after confirmation and routes numbers to Voice IN trunks.
 
-Mattermost has no SIP stack, so calls aren't answered in Mattermost; the plugin only reports them.
+The plugin handles SMS only: it doesn't answer or report calls.
 
 ## Install
 
@@ -40,8 +39,6 @@ Then map numbers to channels: `/didww map +12125551234 ~support`.
    ```
    Assign your numbers to this trunk. URL-encoded, multipart and query-parameter formats work too, as long as they use the `SMS_*` names.
 2. **SMS HTTP OUT trunk**: whitelist the server IP and copy its credentials into the plugin settings.
-3. **Voice IN Call Events** (DIDWW support enables them on request): endpoint `<site>/plugins/com.didww.mattermost-plugin-didww/webhook/call-events`, header `X-Webhook-Secret: <secret>`. GZIP compression may be on.
-   Alternatively, point **Voice IN CDR streaming** at `.../webhook/cdr` for one summary per finished call. Use one or the other, or calls are reported twice.
 
 ## Commands
 
@@ -57,15 +54,15 @@ Then map numbers to channels: `/didww map +12125551234 ~support`.
 ## How it behaves
 
 - **Who can text.** Any member of a mapped channel can reply by SMS from that channel's number. Map a number only to channels whose members should be able to send from it.
-- **Redeliveries.** DIDWW retries an SMS for an hour after an error response. Each `SMS_UUID` is processed once, and a delivery that failed to post is processed again on retry. Re-sent CDRs are skipped too.
+- **Redeliveries.** DIDWW retries an SMS for an hour after an error response. Each `SMS_UUID` is processed once, and a delivery that failed to post is processed again on retry.
 - **Sender names.** An SMS from a sender name instead of a number (for example a bank's alert) gets a thread of its own. Such senders can't receive SMS, so replies in that thread aren't sent, and their author gets a private note saying so.
 - **Files.** An SMS can't carry files. The text of a reply with attachments is sent without them, a reply with only attachments isn't sent, and the author gets a private note either way.
-- **Unmapped numbers.** SMS and calls to numbers without a mapping are acknowledged and dropped, with a warning in the server log.
-- **Rejected webhooks.** A webhook call with a missing or wrong secret, or a malformed SMS or call event, is refused with a warning in the server log (at most one a minute for a wrong secret). The log never includes the message text.
+- **Unmapped numbers.** SMS to numbers without a mapping are acknowledged and dropped, with a warning in the server log.
+- **Rejected webhooks.** A webhook call with a missing or wrong secret, or a malformed SMS, is refused with a warning in the server log (at most one a minute for a wrong secret). The log never includes the message text.
 - **Formatting in SMS.** SMS text is shown as it was written. Markdown in it isn't rendered, so an SMS can't post an image, a link that hides its target, a heading or anything else that looks like more than a text message. Web addresses stay clickable and show where they lead.
 - **Mentions in SMS.** Text from SMS can't trigger mentions: `@` is followed by a zero-width space, so `@channel` in an SMS doesn't notify anyone.
 - **Message length.** Outbound messages are limited to 1,600 characters. DIDWW's 10 requests/second limit is handled with retries.
-- **Clusters.** The plugin runs on every node of a cluster. Creating an SMS conversation thread and changing number mappings take cluster-wide locks, so two nodes can't start duplicate threads or overwrite each other's mappings. Events for a single call are serialized per node; DIDWW delivers them in order, so cross-node races are unlikely.
+- **Clusters.** The plugin runs on every node of a cluster. Creating an SMS conversation thread and changing number mappings take cluster-wide locks, so two nodes can't start duplicate threads or overwrite each other's mappings.
 
 ## Development
 
@@ -84,7 +81,6 @@ Code layout (`server/`):
 |---|---|
 | `didww/` | DIDWW API v3 (via the official Go SDK) and SMS OUT clients |
 | `sms/` | Conversation threads and replies |
-| `calls/` | Call notifications |
 | `command/` | `/didww` |
 | `api/` | Webhooks and the purchase button |
 | `store/kvstore/` | Plugin KV records |

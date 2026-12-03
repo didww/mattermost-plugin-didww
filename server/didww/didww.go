@@ -87,8 +87,8 @@ type SMSSender interface {
 	Send(ctx context.Context, from, to, text string) error
 }
 
-// NormalizeNumber reduces a phone number to its digits, the form DIDWW uses in the API and in
-// call events. SMS webhooks may add a leading "+", users may type spaces or dashes.
+// NormalizeNumber reduces a phone number to its digits, the form DIDWW uses in the API.
+// SMS webhooks may add a leading "+", users may type spaces or dashes.
 func NormalizeNumber(number string) string {
 	var b strings.Builder
 	for _, r := range number {
