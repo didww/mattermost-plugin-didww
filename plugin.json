@@ -1,7 +1,7 @@
 {
     "id": "com.didww.mattermost-plugin-didww",
     "name": "DIDWW",
-    "description": "Two-way SMS, inbound call notifications and DIDWW account management in Mattermost.",
+    "description": "Two-way SMS and DIDWW account management in Mattermost.",
     "homepage_url": "https://github.com/didww/mattermost-plugin-didww",
     "support_url": "https://github.com/didww/mattermost-plugin-didww/issues",
     "icon_path": "assets/icon.svg",
@@ -65,7 +65,7 @@
                 "key": "WebhookSecret",
                 "display_name": "Webhook secret:",
                 "type": "generated",
-                "help_text": "DIDWW must send this value in the X-Webhook-Secret header (SMS HTTP IN trunk → Headers, Call Events → Headers). Webhooks are rejected while it is empty.",
+                "help_text": "DIDWW must send this value in the X-Webhook-Secret header (SMS HTTP IN trunk → Headers). Webhooks are rejected while it is empty.",
                 "regenerate_help_text": "Regenerating the secret stops DIDWW deliveries until you update the header in DIDWW.",
                 "placeholder": "",
                 "default": null,

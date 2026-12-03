@@ -27,7 +27,7 @@ A fresh checkout doesn't compile until `make apply` has run. `make help` lists t
 
 ## Testing against DIDWW
 
-SMS and call tests need a DIDWW account. Messages you send are real and are billed to it. To try SMS replies without DIDWW, turn on Mattermost's developer mode and point the SMS OUT endpoint at a local mock server, as the README describes.
+SMS tests need a DIDWW account. Messages you send are real and are billed to it. To try SMS replies without DIDWW, turn on Mattermost's developer mode and point the SMS OUT endpoint at a local mock server, as the README describes.
 
 Never put real API keys, trunk passwords, webhook secrets, phone numbers or message text in issues, pull requests, tests or logs.
 

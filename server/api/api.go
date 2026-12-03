@@ -23,19 +23,16 @@ import (
 	"github.com/mattermost/mattermost/server/public/plugin"
 	"github.com/mattermost/mattermost/server/public/pluginapi/experimental/bot/logger"
 
-	"github.com/didww/mattermost-plugin-didww/server/calls"
 	"github.com/didww/mattermost-plugin-didww/server/sms"
 )
 
 const (
 	// maxAPIBodyBytes bounds requests from Mattermost clients.
 	maxAPIBodyBytes = 64 << 10
-	// maxWebhookBodyBytes bounds webhook bodies as sent; a CDR batch holds up to 1,000 records.
+	// maxWebhookBodyBytes bounds webhook bodies as sent.
 	maxWebhookBodyBytes = 8 << 20
 	// maxDecodedBodyBytes bounds a gzip-compressed body after decompression.
 	maxDecodedBodyBytes = 16 << 20
-	// maxEventsPerRequest matches DIDWW's CDR batch size.
-	maxEventsPerRequest = 1000
 	// maxSMSTextBytes is far above any concatenated SMS; anything longer is not from DIDWW.
 	maxSMSTextBytes = 16 << 10
 )
@@ -43,11 +40,6 @@ const (
 // InboundSMS handles SMS delivered by DIDWW.
 type InboundSMS interface {
 	HandleInbound(msg sms.Inbound) error
-}
-
-// CallEvents handles call events and CDRs.
-type CallEvents interface {
-	Handle(ev calls.Event) error
 }
 
 // BuyConfirmer completes purchases confirmed with an interactive button and returns the text
@@ -60,7 +52,6 @@ type BuyConfirmer interface {
 type Handler struct {
 	pluginAPI     plugin.API
 	sms           InboundSMS
-	calls         CallEvents
 	buys          BuyConfirmer
 	webhookSecret func() string
 	router        *mux.Router
@@ -70,8 +61,8 @@ type Handler struct {
 }
 
 // NewHandler reads webhookSecret on every request, so a changed setting applies without reactivating the plugin.
-func NewHandler(pluginAPI plugin.API, smsService InboundSMS, callService CallEvents, buys BuyConfirmer, webhookSecret func() string) *Handler {
-	h := &Handler{pluginAPI: pluginAPI, sms: smsService, calls: callService, buys: buys, webhookSecret: webhookSecret}
+func NewHandler(pluginAPI plugin.API, smsService InboundSMS, buys BuyConfirmer, webhookSecret func() string) *Handler {
+	h := &Handler{pluginAPI: pluginAPI, sms: smsService, buys: buys, webhookSecret: webhookSecret}
 	h.router = h.initRouter()
 	return h
 }
@@ -88,8 +79,6 @@ func (h *Handler) initRouter() *mux.Router {
 	webhooks := router.PathPrefix("/webhook").Subrouter()
 	webhooks.Use(limitRequestBody(maxWebhookBodyBytes), h.webhookSecretRequired)
 	webhooks.HandleFunc("/sms", h.handleSMS).Methods(http.MethodPost, http.MethodPut)
-	webhooks.HandleFunc("/call-events", h.handleCallEvents).Methods(http.MethodPost)
-	webhooks.HandleFunc("/cdr", h.handleCallEvents).Methods(http.MethodPost)
 
 	apiRouter := router.PathPrefix("/api/v1").Subrouter()
 	apiRouter.Use(limitRequestBody(maxAPIBodyBytes), h.MattermostAuthorizationRequired)
@@ -251,57 +240,6 @@ func parseInboundSMS(contentType string, body []byte, query url.Values) (sms.Inb
 		return sms.Inbound{}, errors.New("missing or invalid SMS fields")
 	}
 	return msg, nil
-}
-
-// handleCallEvents accepts Voice IN Call Events (one JSON object per request) and CDR
-// streaming batches (newline-separated JSON objects).
-func (h *Handler) handleCallEvents(w http.ResponseWriter, r *http.Request) {
-	body, err := readBody(r)
-	if err != nil {
-		writeBodyError(w, r, err)
-		return
-	}
-	events, err := parseEvents(body)
-	if err != nil {
-		requestLogger(r).Warnf("Rejected call events from DIDWW: the body isn't a JSON event or a batch of up to %d", maxEventsPerRequest)
-		writeError(w, r, http.StatusBadRequest, "Request must contain JSON call events", nil)
-		return
-	}
-
-	var failed error
-	for _, ev := range events {
-		if err := h.calls.Handle(ev); err != nil {
-			failed = err
-		}
-	}
-	if failed != nil {
-		writeError(w, r, http.StatusInternalServerError, "Failed to process call events", failed)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func parseEvents(body []byte) ([]calls.Event, error) {
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	var events []calls.Event
-	for {
-		var ev calls.Event
-		err := decoder.Decode(&ev)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		if len(events) == maxEventsPerRequest {
-			return nil, errors.New("too many events")
-		}
-		events = append(events, ev)
-	}
-	if len(events) == 0 {
-		return nil, errors.New("no events")
-	}
-	return events, nil
 }
 
 func (h *Handler) handleBuyAction(w http.ResponseWriter, r *http.Request) {

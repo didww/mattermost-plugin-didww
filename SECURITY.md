@@ -24,7 +24,7 @@ The plugin handles DIDWW credentials, accepts webhooks from the internet and pos
 
 - calling the webhook routes without the webhook secret, or learning the secret;
 - reading or changing DIDWW account data, or sending SMS, without the permission the plugin requires;
-- SMS or call data that makes a post do more than show text, or notifies people it shouldn't;
+- SMS data that makes a post do more than show text, or notifies people it shouldn't;
 - credentials, secrets or message text ending up in logs or in replies to users.
 
 Problems in Mattermost itself belong to [Mattermost's security process](https://mattermost.com/security-vulnerability-report/), and problems in DIDWW's services to DIDWW.

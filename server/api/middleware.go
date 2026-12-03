@@ -127,8 +127,8 @@ func (h *Handler) MattermostAuthorizationRequired(next http.Handler) http.Handle
 	})
 }
 
-// webhookAuthHeader carries the secret generated in the plugin settings. DIDWW SMS trunks and
-// Call Events both support custom headers; a header stays out of proxy and access logs, unlike
+// webhookAuthHeader carries the secret generated in the plugin settings. DIDWW SMS trunks
+// support custom headers; a header stays out of proxy and access logs, unlike
 // a query parameter.
 const webhookAuthHeader = "X-Webhook-Secret"
 

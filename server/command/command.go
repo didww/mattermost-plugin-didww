@@ -82,7 +82,7 @@ func Definition() *model.Command {
 	sms.AddTextArgument("Message", "<message>", "")
 	ac.AddCommand(sms)
 
-	mapCmd := model.NewAutocompleteData("map", "<did> [~channel]", "Route a number's SMS and call notifications to a channel (admin)")
+	mapCmd := model.NewAutocompleteData("map", "<did> [~channel]", "Route a number's SMS to a channel (admin)")
 	mapCmd.AddTextArgument("DIDWW number", "<did>", "")
 	mapCmd.AddTextArgument("Channel, defaults to this one", "[~channel]", "")
 	ac.AddCommand(mapCmd)
@@ -133,7 +133,7 @@ const helpText = `##### /didww
 * Reply in an SMS thread to answer by SMS
 
 System admins:
-* ` + "`/didww map <did> [~channel]`" + ` / ` + "`unmap <did>`" + ` / ` + "`mappings`" + ` - route a number's SMS and call notifications to a channel
+* ` + "`/didww map <did> [~channel]`" + ` / ` + "`unmap <did>`" + ` / ` + "`mappings`" + ` - route a number's SMS to a channel
 * ` + "`/didww balance`" + `, ` + "`numbers [digits]`" + `, ` + "`trunks`" + ` - account overview
 * ` + "`/didww coverage <country-iso> [area]`" + `, ` + "`buy <sku-id>`" + ` - find and buy numbers
 * ` + "`/didww route <did> <trunk-id>`" + ` - route a number's calls to a Voice IN trunk
@@ -279,7 +279,7 @@ func (h *Handler) mapNumber(c *plugin.Context, args *model.CommandArgs, params [
 		return nil, err
 	}
 	rec.Success()
-	return ephemeral(fmt.Sprintf("SMS and call notifications for %s now go to ~%s.", didww.FormatNumber(number), channel.Name)), nil
+	return ephemeral(fmt.Sprintf("SMS for %s now go to ~%s.", didww.FormatNumber(number), channel.Name)), nil
 }
 
 func (h *Handler) resolveChannel(args *model.CommandArgs, params []string) (*model.Channel, error) {
@@ -689,9 +689,7 @@ Send the plugin's **Webhook secret** (System Console → Plugins → DIDWW) in a
 * **SMS HTTP IN trunk:** method POST, body type JSON, Request URL `+"`%[1]s/webhook/sms`"+`, body:
 `+"```"+`
 {"SMS_UUID":"{SMS_UUID}","SMS_SRC_ADDR":"{SMS_SRC_ADDR}","SMS_DST_ADDR":"{SMS_DST_ADDR}","SMS_TEXT_BASE64_ENCODED":"{SMS_TEXT_BASE64_ENCODED}"}
-`+"```"+`
-* **Voice IN Call Events** (enabled by DIDWW support): endpoint `+"`%[1]s/webhook/call-events`"+`
-* **Voice IN CDR streaming** (alternative to call events): endpoint `+"`%[1]s/webhook/cdr`", base))
+`+"```", base))
 }
 
 func ephemeral(text string) *model.CommandResponse {

@@ -24,18 +24,6 @@ type Conversation struct {
 	RootID    string `json:"root_id"`
 }
 
-// Call tracks the notification post of an inbound call while its events arrive.
-type Call struct {
-	PostID    string `json:"post_id"`
-	ChannelID string `json:"channel_id"`
-	DID       string `json:"did"`
-	Caller    string `json:"caller"`
-	StartedAt string `json:"started_at,omitempty"`
-	Connected bool   `json:"connected"`
-	Ended     bool   `json:"ended"`
-	Duration  int    `json:"duration"`
-}
-
 // PendingBuy is a number purchase waiting for the admin who requested it to confirm.
 type PendingBuy struct {
 	UserID string `json:"user_id"`
@@ -74,9 +62,6 @@ type KVStore interface {
 	// ForgetSMS removes the mark, so a delivery that failed to post is processed when DIDWW retries it.
 	ForgetSMS(smsID string) error
 
-	GetCall(callID string) (*Call, error)
-	SaveCall(callID string, call *Call) error
-
 	// SaveOffers replaces the SKUs userID was last shown, keyed by SKU ID. They expire after an hour.
 	SaveOffers(userID string, offers map[string]Offer) error
 	// GetOffer returns a SKU userID was shown, or nil.
@@ -101,12 +86,10 @@ const (
 	convPrefix      = "conv_"
 	rootPrefix      = "root_"
 	smsPrefix       = "sms_"
-	callPrefix      = "call_"
 	buyPrefix       = "buy_"
 	offersPrefix    = "offers_"
 
 	smsSeenTTL    = 2 * time.Hour
-	callTTL       = 24 * time.Hour
 	pendingBuyTTL = 15 * time.Minute
 	offersTTL     = time.Hour
 	// listPageSize is the page size when scanning all keys, which only the migration does.
@@ -287,19 +270,6 @@ func (kv Client) MarkSMSSeen(smsID string) (bool, error) {
 
 func (kv Client) ForgetSMS(smsID string) error {
 	return errors.Wrap(kv.client.KV.Delete(smsPrefix+hashed(smsID)), "failed to forget SMS")
-}
-
-func (kv Client) GetCall(callID string) (*Call, error) {
-	var call *Call
-	if err := kv.client.KV.Get(callPrefix+hashed(callID), &call); err != nil {
-		return nil, errors.Wrap(err, "failed to get call")
-	}
-	return call, nil
-}
-
-func (kv Client) SaveCall(callID string, call *Call) error {
-	_, err := kv.client.KV.Set(callPrefix+hashed(callID), call, pluginapi.SetExpiry(callTTL))
-	return errors.Wrap(err, "failed to save call")
 }
 
 func (kv Client) SaveOffers(userID string, offers map[string]Offer) error {

@@ -17,11 +17,8 @@ type Mem struct {
 	Convs    map[string]*kvstore.Conversation
 	Roots    map[string]*kvstore.Conversation
 	SeenSMS  map[string]bool
-	Calls    map[string]*kvstore.Call
 	Buys     map[string]*kvstore.PendingBuy
 	Offers   map[string]map[string]kvstore.Offer
-	// FailSaveCall makes SaveCall fail.
-	FailSaveCall bool
 	// FailSaveConversation makes SaveConversation fail: "all" before anything is saved,
 	// "root" after the record by number is saved but before the record by thread root is.
 	FailSaveConversation string
@@ -38,7 +35,6 @@ func New() *Mem {
 		Convs:    map[string]*kvstore.Conversation{},
 		Roots:    map[string]*kvstore.Conversation{},
 		SeenSMS:  map[string]bool{},
-		Calls:    map[string]*kvstore.Call{},
 		Buys:     map[string]*kvstore.PendingBuy{},
 		Offers:   map[string]map[string]kvstore.Offer{},
 	}
@@ -120,27 +116,6 @@ func (m *Mem) ForgetSMS(smsID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.SeenSMS, smsID)
-	return nil
-}
-
-func (m *Mem) GetCall(callID string) (*kvstore.Call, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if c := m.Calls[callID]; c != nil {
-		cp := *c
-		return &cp, nil
-	}
-	return nil, nil
-}
-
-func (m *Mem) SaveCall(callID string, call *kvstore.Call) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.FailSaveCall {
-		return errors.New("save failed")
-	}
-	cp := *call
-	m.Calls[callID] = &cp
 	return nil
 }
 
