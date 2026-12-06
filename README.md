@@ -7,6 +7,10 @@ Connects Mattermost to a [DIDWW](https://www.didww.com) account:
 
 The plugin handles SMS only: it doesn't answer or report calls.
 
+![An SMS conversation in a Mattermost channel: the customer's messages posted by the didww bot, and replies from a team member marked with a check mark once DIDWW accepted them](docs/sms-conversation.jpg)
+
+![The result of /didww coverage GB london: a table of available numbers with features, SKU IDs and prices](docs/coverage-command.jpg)
+
 ## Install
 
 Download the bundle from the [releases page](https://github.com/didww/mattermost-plugin-didww/releases), or build it:
