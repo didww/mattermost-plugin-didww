@@ -2,7 +2,7 @@
 
 Notable changes to the plugin. Versions follow [Semantic Versioning](https://semver.org).
 
-## 0.1.0 (2026-12-03)
+## 0.1.0 (2026-12-06)
 
 First release. Requires Mattermost 11.7.0 or later.
 
