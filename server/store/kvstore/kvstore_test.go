@@ -83,15 +83,15 @@ func TestMappings(t *testing.T) {
 			api.put(t, fmt.Sprintf("conv_%05d", i), Conversation{})
 		}
 		api.put(t, mappingPrefix+"12125551234", "channel1")
-		api.put(t, mappingPrefix+"447520659512", "channel2")
+		api.put(t, mappingPrefix+"447700900111", "channel2")
 		store := newClient(api)
 
 		mappings, err := store.ListMappings()
 		require.NoError(t, err)
-		assert.Equal(t, map[string]string{"12125551234": "channel1", "447520659512": "channel2"}, mappings)
+		assert.Equal(t, map[string]string{"12125551234": "channel1", "447700900111": "channel2"}, mappings)
 		assert.Contains(t, api.data, mappingsKey)
 
-		channelID, err := store.GetChannelForNumber("447520659512")
+		channelID, err := store.GetChannelForNumber("447700900111")
 		require.NoError(t, err)
 		assert.Equal(t, "channel2", channelID)
 	})
@@ -101,14 +101,14 @@ func TestMappings(t *testing.T) {
 		api.put(t, mappingPrefix+"12125551234", "channel1")
 		store := newClient(api)
 
-		require.NoError(t, store.SetChannelForNumber("447520659512", "channel2"))
+		require.NoError(t, store.SetChannelForNumber("447700900111", "channel2"))
 		require.NoError(t, store.DeleteChannelForNumber("12125551234"))
 		mappings, err := store.ListMappings()
 		require.NoError(t, err)
-		assert.Equal(t, map[string]string{"447520659512": "channel2"}, mappings)
+		assert.Equal(t, map[string]string{"447700900111": "channel2"}, mappings)
 
 		// Once migrated, an emptied record isn't migrated again from the old keys.
-		require.NoError(t, store.DeleteChannelForNumber("447520659512"))
+		require.NoError(t, store.DeleteChannelForNumber("447700900111"))
 		mappings, err = store.ListMappings()
 		require.NoError(t, err)
 		assert.Empty(t, mappings)
@@ -133,24 +133,24 @@ func TestLockConversation(t *testing.T) {
 	api := newFakeKV()
 	store := newClient(api)
 
-	unlock, err := store.LockConversation(context.Background(), "447520659512", "447520637278")
+	unlock, err := store.LockConversation(context.Background(), "447700900111", "447700900222")
 	require.NoError(t, err)
 
 	// A second holder, as if on another node, waits for the first.
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	_, err = newClient(api).LockConversation(ctx, "447520659512", "447520637278")
+	_, err = newClient(api).LockConversation(ctx, "447700900111", "447700900222")
 	require.Error(t, err)
 
 	// Other conversations aren't blocked.
-	unlockOther, err := store.LockConversation(context.Background(), "447520659512", "447700900123")
+	unlockOther, err := store.LockConversation(context.Background(), "447700900111", "447700900123")
 	require.NoError(t, err)
 	unlockOther()
 
 	unlock()
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel2()
-	unlock2, err := newClient(api).LockConversation(ctx2, "447520659512", "447520637278")
+	unlock2, err := newClient(api).LockConversation(ctx2, "447700900111", "447700900222")
 	require.NoError(t, err)
 	unlock2()
 }
